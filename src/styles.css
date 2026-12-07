@@ -15,6 +15,10 @@ dialog::backdrop {
 }
 
 /* Ajustes visuales para React Flow en tema grafito oscuro */
+.react-flow.dark {
+  --xy-background-color-default: transparent;
+}
+
 .react-flow__controls {
   background: #18181b;
   border: 1px solid #27272a;

@@ -133,4 +133,14 @@ mod tests {
         assert_eq!(store.projects.len(), 1);
         assert!(store.edges.is_empty());
     }
+
+    #[test]
+    fn carga_store_legacy_sin_map_terrain_con_fallback_dark() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("warplan.json");
+        fs::write(&file, r#"{"proxyPort":8080,"projects":[],"edges":[]}"#).unwrap();
+
+        let loaded = load_store(&file).unwrap();
+        assert_eq!(loaded.map_terrain, "dark");
+    }
 }
