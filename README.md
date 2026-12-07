@@ -1,11 +1,35 @@
-# Warplan
+<p align="center">
+  <img src="app-icon.svg" alt="Warplan Logo" width="88" height="88" />
+</p>
 
-**Warplan** es una aplicación de escritorio multiplataforma (macOS, Linux y Windows) construida con **Tauri v2 (Rust + React/TypeScript)** para gestionar proyectos locales sobre un **Mapa de Guerra táctico**:
+<h1 align="center">Warplan</h1>
 
-- Visualiza cada proyecto como un nodo en un canvas interactivo (`@xyflow/react`) con su nombre, stack tecnológico detectado automáticamente, puertos en uso y estado en vivo.
-- Ejecuta y detiene cualquier servidor local (`make server`, `docker compose up`, `npm run dev`, `rails s`, etc.) con pseudo-terminal real (`portable-pty`) y logs en vivo (`xterm.js`).
-- Detecta automáticamente puertos ocupados tanto por procesos locales (`sysinfo` + `netstat2`) como por servicios de Docker (`docker compose ps`), alertando conflictos entre proyectos.
-- Expone URLs locales tipo `http://<slug>.localhost:8080` mediante un reverse proxy HTTP/WebSocket embebido en Rust.
+<p align="center">
+  <strong>Mapa de guerra táctico multiplataforma (macOS, Linux y Windows) para gestionar servidores locales, detectar puertos y exponer URLs <code>*.localhost</code>.</strong>
+</p>
+
+<p align="center">
+  <img src="docs/preview.jpg" alt="Vista previa de Warplan" width="100%" />
+</p>
+
+---
+
+## Características principales
+
+- **Mapa de Guerra interactivo (`@xyflow/react`):**
+  - Cada proyecto es una tarjeta táctica arrastrable con su nombre, ícono y badges de stack tecnológico (`Rails`, `Ruby`, `React`, `Vite`, `Next.js`, `Node.js`, `Django`, `Python`, `Rust`, `Go`, `Docker`, `Make`).
+  - **Minimapa con identidad:** Muestra las iniciales y un color único por proyecto.
+  - **Terrenos configurables y navegables:** Cambia entre **Grafito** (por defecto), **Isla**, **Desierto**, **Ciudad** e **Infierno**; el fondo se desplaza y escala junto con el pan y zoom del canvas.
+- **Ejecución y control grupal (`portable-pty` + `xterm.js`):**
+  - Inicia o detiene cualquier servidor (`make server`, `docker compose up`, `npm run dev`, `rails s`, etc.) con pseudo-terminal real y logs ANSI en tiempo real.
+  - **Control en conjunto:** Conecta proyectos entre sí (por ejemplo, Frontend ↔ API) para iniciarlos o detenerlos en grupo; elimina cualquier conexión con un clic en el botón `×`.
+  - **Apagar todo:** Botón nuclear en la barra superior con diálogo de confirmación para detener todos los servidores activos y sus contenedores.
+- **Radar de puertos y protección contra conflictos:**
+  - Detecta puertos ocupados en tiempo real tanto por procesos locales (`sysinfo` + `netstat2`) como por Docker (`docker compose ps --format json`).
+  - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo antes de arrancar (con animación táctica de impacto).
+  - Muestra la transición real de arranque (`Starting` → `Running`) con animación progresiva rojo → ámbar → verde hasta que el servidor responde.
+- **URLs locales automáticas (`*.localhost`):**
+  - Reverse proxy HTTP/WebSocket embebido en Rust (`127.0.0.1:8080`) con soporte IPv4 e IPv6 (`[::1]`) y WebSockets (HMR).
 
 ---
 
@@ -13,21 +37,36 @@
 
 ```text
 Warplan/
-├── Makefile                 # Comandos estándar (setup, server, build, testing, check, destroy)
-├── package.json             # Dependencias frontend + CLI de Tauri
-├── src/                     # Frontend React + TypeScript + Tailwind + React Flow + xterm.js
-└── src-tauri/               # Backend nativo en Rust
+├── Makefile                    # Comandos estándar (setup, server, build, testing, check, destroy)
+├── package.json                # Dependencias frontend + CLI de Tauri
+├── app-icon.svg                # Logo vectorial de Warplan
+├── public/terrains/            # Mapas cenitales locales (island, desert, city, hell)
+├── docs/preview.jpg            # Captura de vista previa
+├── src/                        # Frontend React + TypeScript + Tailwind + React Flow + xterm.js
+│   ├── App.tsx                 # Mapa principal, grupos conectados y estado en vivo
+│   ├── components/
+│   │   ├── ProjectNode.tsx     # Tarjeta táctica de proyecto
+│   │   ├── TechIcon.tsx        # Íconos vectoriales por stack tecnológico
+│   │   ├── DeletableEdge.tsx   # Conexión entre proyectos con botón de borrado directo
+│   │   ├── LogsDrawer.tsx      # Terminal en vivo con xterm.js
+│   │   ├── ProjectModal.tsx    # Modal nativo para crear/editar y autodetectar carpetas
+│   │   ├── PortConflictModal.tsx # Alerta de puerto ocupado (interno o externo)
+│   │   └── StopAllModal.tsx    # Confirmación antes de apagar todos los servidores
+│   └── utils/
+│       ├── formatters.ts       # URLs, iniciales, colores, grafos y detección de conflictos
+│       └── terrains.ts         # Catálogo de terrenos configurables
+└── src-tauri/                  # Backend nativo en Rust (Tauri v2)
     ├── Cargo.toml
     ├── tauri.conf.json
     └── src/
-        ├── main.rs          # Punto de entrada binario
-        ├── lib.rs           # Comandos IPC, estado global, tray y ciclo de vida
-        ├── models.rs        # Estructuras de datos (ProjectConfig, ProjectRuntime, PortInfo)
-        ├── storage.rs       # Persistencia local en warplan.json
-        ├── detector.rs      # Detección automática de stack y comando sugerido
-        ├── process.rs       # Motor PTY multiplataforma y árbol de procesos
-        ├── ports.rs         # Radar de puertos locales y Docker Compose
-        └── proxy.rs         # Reverse proxy HTTP/WebSocket para *.localhost
+        ├── main.rs             # Punto de entrada binario
+        ├── lib.rs              # Comandos IPC, tray icon y radar periódico de puertos
+        ├── models.rs           # Estructuras de datos (ProjectConfig, WarplanStore, PortInfo)
+        ├── storage.rs          # Persistencia local en warplan.json
+        ├── detector.rs         # Detección automática de stack y comando sugerido (prioriza make server)
+        ├── process.rs          # Motor PTY multiplataforma, sonda Starting->Running y árbol de PIDs
+        ├── ports.rs            # Radar de puertos locales, Docker Compose y ocupantes externos
+        └── proxy.rs            # Reverse proxy HTTP/WebSocket para *.localhost (IPv4 + IPv6)
 ```
 
 ---
@@ -66,14 +105,14 @@ Warplan/
    ```sh
    make setup
    ```
-2. Inicia Warplan con hot-reload para frontend y compilación automática del backend Rust:
+2. Inicia Warplan con hot-reload para frontend y compilación del backend Rust:
    ```sh
    make server
    ```
 3. Otros comandos útiles del `Makefile`:
    - `make help` — Lista todos los comandos disponibles.
    - `make testing` — Ejecuta las pruebas unitarias de Rust y frontend (`ARGS="..."` para filtrar).
-   - `make check` — Verifica tipos TypeScript (`tsc --noEmit`) y linter de Rust (`cargo clippy`).
+   - `make check` — Verifica tipos TypeScript (`tsc --noEmit`) y linter de Rust (`cargo clippy -- -D warnings`).
    - `make destroy` — Limpia `node_modules`, `dist` y `src-tauri/target`.
 
 ---
@@ -92,7 +131,7 @@ Los instalables se generan en `src-tauri/target/release/bundle/`:
 - **Linux:** `bundle/deb/*.deb` y `bundle/appimage/*.AppImage`.
 - **Windows:** `bundle/msi/*.msi` y `bundle/nsis/*-setup.exe`.
 
-> Tu configuración de proyectos (`warplan.json`) se guarda en el directorio de configuración del usuario del sistema operativo, por lo que al reinstalar o actualizar la app no pierdes tus proyectos.
+> Tu configuración de proyectos (`warplan.json`) se guarda en el directorio de configuración del usuario del sistema operativo (en macOS: `~/Library/Application Support/com.warplan.Warplan/warplan.json`), por lo que al reinstalar o actualizar la app no pierdes tus proyectos.
 
 ---
 
