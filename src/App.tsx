@@ -22,7 +22,6 @@ import {
   Plus,
   Radiation,
   Radio,
-  Shield,
   Sun,
 } from "lucide-react";
 
@@ -565,9 +564,11 @@ export function App() {
       {/* Barra superior táctica */}
       <header className="flex shrink-0 items-center justify-between border-b border-zinc-200 bg-white/95 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900/95">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 ring-1 ring-emerald-500/35">
-            <Shield className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-          </div>
+          <img
+            src="/logo.svg"
+            alt="Warplan"
+            className="h-9 w-9 rounded-xl ring-1 ring-zinc-200 dark:ring-zinc-800"
+          />
           <div>
             <h1 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               Warplan
@@ -710,7 +711,11 @@ export function App() {
         {store.projects.length === 0 ? (
           <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 text-center">
             <div className="max-w-md rounded-2xl border border-zinc-200 bg-white/90 p-8 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/85">
-              <Shield className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400" />
+              <img
+                src="/logo.svg"
+                alt="Warplan"
+                className="mx-auto h-11 w-11 rounded-xl ring-1 ring-zinc-200 dark:ring-zinc-800"
+              />
               <h2 className="mt-3 text-base font-medium text-zinc-900 dark:text-zinc-100">
                 Tu Mapa de Guerra está vacío
               </h2>
