@@ -26,8 +26,10 @@
   - **Apagar todo:** Botón nuclear en la barra superior con diálogo de confirmación para detener todos los servidores activos y sus contenedores.
 - **Radar de puertos y protección contra conflictos:**
   - Detecta puertos ocupados en tiempo real tanto por procesos locales (`sysinfo` + `netstat2`) como por Docker (`docker compose ps --format json`).
-  - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo antes de arrancar (con animación táctica de impacto).
+  - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo o **levantar en el siguiente puerto libre** (ej. `:3000` → `:3001`) antes de arrancar.
   - Muestra la transición real de arranque (`Starting` → `Running`) con animación progresiva rojo → ámbar → verde hasta que el servidor responde.
+- **Compatibilidad Windows + WSL:**
+  - Reconoce carpetas dentro de WSL (`\\wsl.localhost\<distro>\...` y `\\wsl$\<distro>\...`) y ejecuta comandos y Docker Compose directamente vía `wsl.exe` usando el entorno Linux real (`npm`, `nvm`, `make`, `docker`).
 - **URLs locales automáticas (`*.localhost`):**
   - Reverse proxy HTTP/WebSocket embebido en Rust (`127.0.0.1:8080`) con soporte IPv4 e IPv6 (`[::1]`) y WebSockets (HMR).
 
@@ -136,6 +138,24 @@ Los instalables se generan en `src-tauri/target/release/bundle/`:
 - **Windows:** `bundle/msi/*.msi` y `bundle/nsis/*-setup.exe`.
 
 > Tu configuración de proyectos (`warplan.json`) se guarda en el directorio de configuración del usuario del sistema operativo (en macOS: `~/Library/Application Support/com.warplan.Warplan/warplan.json`), por lo que al reinstalar o actualizar la app no pierdes tus proyectos.
+
+---
+
+## Consideraciones para proyectos compatibles (Docker y puertos alternativos)
+
+Cuando usas la opción **Levantar en `:3001`** (siguiente puerto libre), Warplan inyecta las variables de entorno `PORT`, `VITE_PORT` y `WEB_PORT` y adapta comandos locales comunes (`rails s`, `manage.py runserver`, `vite`), además de redirigir el proxy `*.localhost:8080` al nuevo puerto.
+
+Si tu proyecto corre dentro de **Docker Compose** y tiene un puerto fijo del host en `docker-compose.yml` (por ejemplo `3000:3000`), Docker fallará al intentar reservar `:3000` aunque el servidor interno acepte otro puerto. Para que funcione sin cambiar el puerto interno de tu aplicación, parametriza el puerto del host usando `PORT` con valor por defecto:
+
+```yaml
+services:
+  app:
+    ports:
+      - "${PORT:-3000}:3000"
+```
+
+- Al iniciar normalmente (`make server` o `docker compose up`), sigue usando `3000:3000`.
+- Al usar **Levantar en `:3001`** desde Warplan, Docker mapea `3001:3000` automáticamente sin conflictos.
 
 ---
 

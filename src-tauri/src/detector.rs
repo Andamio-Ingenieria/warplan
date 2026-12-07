@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::models::DetectedProjectInfo;
+use crate::wsl::parse_wsl_path;
 
 /// Convierte un nombre de carpeta o proyecto en un slug válido para subdominio *.localhost
 pub fn slugify(input: &str) -> String {
@@ -147,6 +148,12 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
 
     if stack.is_empty() {
         stack.push("Custom".to_string());
+    }
+
+    if let Some(raw_path) = path.to_str() {
+        if parse_wsl_path(raw_path).is_some() {
+            push_unique(&mut stack, "WSL");
+        }
     }
 
     DetectedProjectInfo {

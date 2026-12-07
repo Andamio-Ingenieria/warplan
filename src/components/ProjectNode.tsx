@@ -67,6 +67,11 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
   const isActive = isRunning || isStarting;
   const isError = runtime.status === "error";
   const localUrl = buildProjectUrl(project.slug, proxyPort);
+  const displayPort = runtime.effectiveWebPort ?? project.webPort;
+  const isAltPort =
+    Boolean(runtime.effectiveWebPort) &&
+    Boolean(project.webPort) &&
+    runtime.effectiveWebPort !== project.webPort;
   const hasConflict = runtime.ports.some((p) => p.conflict);
   const primaryTech = pickPrimaryTech(project.stack);
 
@@ -132,12 +137,16 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
               <span className="truncate">{localUrl}</span>
               <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
             </button>
-            {project.webPort && (
+            {displayPort && (
               <span
-                title={`Proxy local :${proxyPort} → puerto del servidor :${project.webPort}`}
-                className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                title={`Proxy local :${proxyPort} → puerto del servidor :${displayPort}${isAltPort ? " (puerto alternativo)" : ""}`}
+                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                  isAltPort
+                    ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                    : "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                }`}
               >
-                → :{project.webPort}
+                → :{displayPort}
               </span>
             )}
           </div>
