@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -58,6 +59,17 @@ impl ProcessManager {
     pub fn set_runtime(&self, runtime: ProjectRuntime) {
         let mut map = self.runtimes.lock().unwrap();
         map.insert(runtime.project_id.clone(), runtime);
+    }
+
+    /// Promueve un proyecto en estado `Starting` a `Running` si aún sigue iniciando
+    pub fn promote_to_running(&self, project_id: &str) -> Option<ProjectRuntime> {
+        let mut map = self.runtimes.lock().unwrap();
+        let runtime = map.get_mut(project_id)?;
+        if runtime.status == ProjectStatus::Starting {
+            runtime.status = ProjectStatus::Running;
+            return Some(runtime.clone());
+        }
+        None
     }
 
     /// Retorna los IDs y PIDs de todos los proyectos que están corriendo o iniciando
@@ -123,13 +135,43 @@ impl ProcessManager {
 
         let runtime = ProjectRuntime {
             project_id: project.id.clone(),
-            status: ProjectStatus::Running,
+            status: ProjectStatus::Starting,
             pid,
             ports: Vec::new(),
             last_error: None,
         };
         self.set_runtime(runtime.clone());
         let _ = app.emit("runtime-updated", &runtime);
+
+        // Sondeo rápido para pasar de Starting -> Running apenas el servidor responda
+        let manager_probe = self.clone();
+        let app_probe = app.clone();
+        let project_id_probe = project.id.clone();
+        let web_port_probe = project.web_port;
+        thread::spawn(move || {
+            for _ in 0..25 {
+                thread::sleep(Duration::from_millis(400));
+
+                let current = manager_probe.get_runtime(&project_id_probe);
+                if current.status != ProjectStatus::Starting {
+                    return;
+                }
+
+                if let Some(port) = web_port_probe {
+                    if is_local_port_reachable(port) {
+                        if let Some(promoted) = manager_probe.promote_to_running(&project_id_probe) {
+                            let _ = app_probe.emit("runtime-updated", &promoted);
+                        }
+                        return;
+                    }
+                }
+            }
+
+            // Si tras 10 s el proceso sigue vivo (ej. worker sin puerto), pasa a Running
+            if let Some(promoted) = manager_probe.promote_to_running(&project_id_probe) {
+                let _ = app_probe.emit("runtime-updated", &promoted);
+            }
+        });
 
         // Hilo dedicado para transmitir logs ANSI en vivo al frontend
         let app_logs = app.clone();
@@ -288,6 +330,17 @@ fn uses_docker_compose(project_path: &str, command: &str) -> bool {
         || dir.join("compose.yaml").exists()
 }
 
+/// Verifica si un puerto local ya acepta conexiones TCP en IPv4 o IPv6
+fn is_local_port_reachable(port: u16) -> bool {
+    let timeout = Duration::from_millis(120);
+    let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&v4, timeout).is_ok() {
+        return true;
+    }
+    let v6 = SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port));
+    TcpStream::connect_timeout(&v6, timeout).is_ok()
+}
+
 /// Construye el comando usando la shell del sistema para heredar PATH completo (nvm, rbenv, homebrew)
 fn build_shell_command(command: &str, working_dir: &Path) -> CommandBuilder {
     #[cfg(unix)]
@@ -362,5 +415,21 @@ mod tests {
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].status, ProjectStatus::Stopped);
         assert!(snap[0].ports.is_empty());
+    }
+
+    #[test]
+    fn promueve_proyecto_starting_a_running() {
+        let manager = ProcessManager::new();
+        manager.set_runtime(ProjectRuntime {
+            project_id: "p1".into(),
+            status: ProjectStatus::Starting,
+            pid: Some(42),
+            ports: vec![],
+            last_error: None,
+        });
+
+        let promoted = manager.promote_to_running("p1").unwrap();
+        assert_eq!(promoted.status, ProjectStatus::Running);
+        assert!(manager.promote_to_running("p1").is_none());
     }
 }
