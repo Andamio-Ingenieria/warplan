@@ -135,11 +135,16 @@ Los instalables se generan en `src-tauri/target/release/bundle/`:
 
 ---
 
-## Cómo funcionan las actualizaciones
+## Cómo funcionan los releases y actualizaciones
 
-1. **Actualización manual (uso personal / local):**
-   - Cuando hagas mejoras al código, ejecuta `make build` y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
-2. **Actualizaciones automáticas in-app (cuando publiques releases en GitHub):**
-   - Tauri soporta `tauri-plugin-updater` junto con GitHub Releases y firma criptográfica (`TAURI_SIGNING_PRIVATE_KEY`).
-   - Al publicar un tag `vX.Y.Z`, un workflow de GitHub Actions compila los binarios de macOS, Linux y Windows y genera `latest.json`.
-   - Al abrir Warplan, la app consulta `latest.json`, verifica la firma, descarga la nueva versión y reinicia automáticamente.
+1. **Publicar un release multiplataforma (GitHub Actions):**
+   - El workflow [release.yml](.github/workflows/release.yml) se dispara automáticamente al subir un tag `vX.Y.Z`:
+     ```sh
+     git tag v0.1.0
+     git push origin v0.1.0
+     ```
+   - Compila y adjunta al Release los instalables para **macOS (Universal)**, **Linux (`.deb` / `.AppImage`)** y **Windows (`.msi` / `.exe`)**.
+2. **Actualización manual (mientras el repositorio es privado):**
+   - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
+3. **Actualizaciones automáticas in-app (cuando el repositorio sea público):**
+   - Tauri soporta `tauri-plugin-updater` junto con GitHub Releases y firma criptográfica (`TAURI_SIGNING_PRIVATE_KEY`) para descargar e instalar nuevas versiones automáticamente al abrir Warplan.
