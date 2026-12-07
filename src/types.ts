@@ -49,6 +49,7 @@ export interface ProjectRuntime {
   status: ProjectStatus;
   pid: number | null;
   ports: PortInfo[];
+  effectiveWebPort?: number | null;
   lastError: string | null;
 }
 

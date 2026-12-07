@@ -109,6 +109,7 @@ pub struct ProjectRuntime {
     pub status: ProjectStatus,
     pub pid: Option<u32>,
     pub ports: Vec<PortInfo>,
+    pub effective_web_port: Option<u16>,
     pub last_error: Option<String>,
 }
 
@@ -119,6 +120,7 @@ impl ProjectRuntime {
             status: ProjectStatus::Stopped,
             pid: None,
             ports: Vec::new(),
+            effective_web_port: None,
             last_error: None,
         }
     }

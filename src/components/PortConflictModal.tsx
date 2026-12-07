@@ -8,8 +8,10 @@ interface PortConflictModalProps {
   conflictingProject: ProjectConfig | null;
   externalOccupant: ExternalPortOccupant | null;
   port: number | null;
+  suggestedPort: number | null;
   onCancel: () => void;
   onStartAnyway: () => void;
+  onStartOnOtherPort: () => void;
   onStopAndStart: () => void;
 }
 
@@ -22,8 +24,10 @@ export function PortConflictModal({
   conflictingProject,
   externalOccupant,
   port,
+  suggestedPort,
   onCancel,
   onStartAnyway,
+  onStartOnOtherPort,
   onStopAndStart,
 }: PortConflictModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -54,7 +58,7 @@ export function PortConflictModal({
       ref={dialogRef}
       aria-labelledby="conflict-modal-title"
       onClose={onCancel}
-      className="m-auto w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+      className="m-auto w-full max-w-xl rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
     >
       <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
         <div className="flex items-center gap-2.5">
@@ -81,36 +85,60 @@ export function PortConflictModal({
           <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">:{port}</span>.
         </p>
         <p className="text-zinc-500 dark:text-zinc-400">
-          ¿Quieres {conflictingProject ? "detener" : "terminar"}{" "}
-          <span className="font-medium text-zinc-800 dark:text-zinc-200">{occupantLabel}</span> antes
-          de iniciar{" "}
-          <span className="font-medium text-zinc-800 dark:text-zinc-200">{targetProject?.name}</span>?
+          Puedes {conflictingProject ? "detener" : "terminar"}{" "}
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">{occupantLabel}</span>{" "}
+          para liberar el puerto
+          {suggestedPort ? (
+            <>
+              , o levantar{" "}
+              <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                {targetProject?.name}
+              </span>{" "}
+              en el siguiente puerto libre (
+              <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                :{suggestedPort}
+              </span>
+              )
+            </>
+          ) : null}
+          .
         </p>
       </div>
 
-      <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
+      <div className="flex items-center justify-between gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          className="whitespace-nowrap rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
         >
           Cancelar
         </button>
-        <button
-          type="button"
-          onClick={onStartAnyway}
-          className="rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        >
-          Iniciar igual
-        </button>
-        <button
-          type="button"
-          autoFocus
-          onClick={onStopAndStart}
-          className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
-        >
-          {conflictingProject ? "Detener e iniciar" : "Terminar e iniciar"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onStartAnyway}
+            className="whitespace-nowrap rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            Iniciar igual
+          </button>
+          {suggestedPort && (
+            <button
+              type="button"
+              onClick={onStartOnOtherPort}
+              className="whitespace-nowrap rounded-lg border border-emerald-600/45 bg-emerald-500/12 px-3.5 py-2 font-mono text-xs font-medium tabular-nums text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:border-emerald-500/45 dark:text-emerald-300"
+            >
+              Levantar en :{suggestedPort}
+            </button>
+          )}
+          <button
+            type="button"
+            autoFocus
+            onClick={onStopAndStart}
+            className="whitespace-nowrap rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
+          >
+            {conflictingProject ? "Detener e iniciar" : "Terminar e iniciar"}
+          </button>
+        </div>
       </div>
     </dialog>
   );

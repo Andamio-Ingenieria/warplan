@@ -23,30 +23,43 @@ pub struct ProxyState {
     pub process_manager: ProcessManager,
 }
 
-/// Inicia el reverse proxy HTTP/WebSocket local en `127.0.0.1:<port>`
-pub async fn start_proxy_server(port: u16, state: ProxyState) {
+/// Inicia el reverse proxy HTTP/WebSocket local en `127.0.0.1:<port>` con apagado limpio
+pub async fn bind_proxy_listener(port: u16) -> Result<TcpListener, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(listener) = TcpListener::bind(addr).await else {
-        eprintln!("[Warplan Proxy] No se pudo escuchar en {addr}");
-        return;
-    };
+    TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("No se pudo escuchar en {addr}: {e}"))
+}
 
+/// Atiende conexiones entrantes del reverse proxy hasta recibir señal de apagado
+pub async fn serve_proxy_listener(
+    listener: TcpListener,
+    state: ProxyState,
+    mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
+) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
-        };
-        let io = TokioIo::new(stream);
-        let state_clone = state.clone();
+        tokio::select! {
+            _ = &mut shutdown_rx => {
+                break;
+            }
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else {
+                    continue;
+                };
+                let io = TokioIo::new(stream);
+                let state_clone = state.clone();
 
-        tokio::spawn(async move {
-            let service = service_fn(move |req| handle_request(req, state_clone.clone()));
-            let _ = http1::Builder::new()
-                .preserve_header_case(true)
-                .title_case_headers(true)
-                .serve_connection(io, service)
-                .with_upgrades()
-                .await;
-        });
+                tokio::spawn(async move {
+                    let service = service_fn(move |req| handle_request(req, state_clone.clone()));
+                    let _ = http1::Builder::new()
+                        .preserve_header_case(true)
+                        .title_case_headers(true)
+                        .serve_connection(io, service)
+                        .with_upgrades()
+                        .await;
+                });
+            }
+        }
     }
 }
 
@@ -61,8 +74,11 @@ pub fn extract_slug_from_host(host: &str) -> Option<String> {
     }
 }
 
-/// Determina el puerto destino de un proyecto (prioriza web_port configurado, sino el primer puerto web detectado)
+/// Determina el puerto destino de un proyecto (prioriza effective_web_port de la sesión, luego web_port configurado)
 pub fn resolve_target_port(project: &ProjectConfig, runtime: &ProjectRuntime) -> Option<u16> {
+    if let Some(port) = runtime.effective_web_port {
+        return Some(port);
+    }
     if let Some(port) = project.web_port {
         return Some(port);
     }
@@ -319,9 +335,33 @@ mod tests {
                     conflict: false,
                 },
             ],
+            effective_web_port: None,
             last_error: None,
         };
         assert_eq!(resolve_target_port(&project, &runtime), Some(5173));
+    }
+
+    #[test]
+    fn prioriza_effective_web_port_cuando_corre_en_puerto_alternativo() {
+        let project = ProjectConfig {
+            id: "1".into(),
+            name: "App".into(),
+            slug: "app".into(),
+            path: "/tmp".into(),
+            command: "npm run dev".into(),
+            web_port: Some(3000),
+            stack: vec![],
+            position: Position::default(),
+        };
+        let runtime = ProjectRuntime {
+            project_id: "1".into(),
+            status: ProjectStatus::Running,
+            pid: Some(123),
+            ports: vec![],
+            effective_web_port: Some(3001),
+            last_error: None,
+        };
+        assert_eq!(resolve_target_port(&project, &runtime), Some(3001));
     }
 
     #[tokio::test]

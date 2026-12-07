@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 
@@ -10,6 +11,7 @@ use sysinfo::{Pid, System};
 
 use crate::models::{ExternalPortOccupant, PortInfo, PortSource, ProjectConfig};
 use crate::process::collect_descendants;
+use crate::wsl::parse_wsl_path;
 
 #[derive(Debug, Deserialize)]
 struct DockerPsEntry {
@@ -43,7 +45,7 @@ pub fn scan_project_ports(project: &ProjectConfig, root_pid: Option<u32>) -> Vec
     // 2. Puertos publicados por Docker Compose si el proyecto tiene archivo compose
     let dir = Path::new(&project.path);
     if has_compose_file(dir) {
-        for info in scan_docker_compose_ports(dir) {
+        for info in scan_docker_compose_ports(&project.path, dir) {
             found.insert(info.port, info);
         }
     }
@@ -206,13 +208,60 @@ fn has_compose_file(dir: &Path) -> bool {
         || dir.join("compose.yaml").exists()
 }
 
-/// Ejecuta `docker compose ps --format json` en la carpeta del proyecto
-fn scan_docker_compose_ports(dir: &Path) -> Vec<PortInfo> {
-    let Ok(output) = Command::new("docker")
-        .args(["compose", "ps", "--format", "json"])
-        .current_dir(dir)
-        .output()
-    else {
+/// Busca el siguiente puerto TCP disponible a partir de `base_port + 1`
+pub fn find_next_available_port(base_port: u16, reserved_ports: &HashSet<u16>) -> Option<u16> {
+    let start = base_port.saturating_add(1);
+    let end = base_port.saturating_add(200);
+
+    for candidate in start..=end {
+        if candidate == 0 || reserved_ports.contains(&candidate) {
+            continue;
+        }
+        if is_port_free(candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn is_port_free(port: u16) -> bool {
+    let v4_ok = TcpListener::bind(("127.0.0.1", port)).is_ok();
+    if !v4_ok {
+        return false;
+    }
+    // En sistemas con IPv6 habilitado, verificamos también [::1]
+    match TcpListener::bind(("::1", port)) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => false,
+        Err(_) => true,
+    }
+}
+
+/// Ejecuta `docker compose ps --format json` en la carpeta del proyecto (o dentro de WSL)
+fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
+    let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
+        Command::new("wsl.exe")
+            .args([
+                "-d",
+                &wsl.distro,
+                "--cd",
+                &wsl.linux_path,
+                "--",
+                "docker",
+                "compose",
+                "ps",
+                "--format",
+                "json",
+            ])
+            .output()
+    } else {
+        Command::new("docker")
+            .args(["compose", "ps", "--format", "json"])
+            .current_dir(dir)
+            .output()
+    };
+
+    let Ok(output) = output_res else {
         return Vec::new();
     };
 
@@ -324,5 +373,17 @@ mod tests {
         assert!(map["p1"][0].conflict);
         assert!(map["p2"][0].conflict);
         assert!(!map["p2"][1].conflict);
+    }
+
+    #[test]
+    fn busca_siguiente_puerto_disponible_saltando_ocupados() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let occupied = listener.local_addr().unwrap().port();
+
+        let mut reserved = HashSet::new();
+        reserved.insert(occupied + 1);
+
+        let next = find_next_available_port(occupied - 1, &reserved).unwrap();
+        assert!(next >= occupied + 2);
     }
 }

@@ -4,8 +4,9 @@ pub mod ports;
 pub mod process;
 pub mod proxy;
 pub mod storage;
+pub mod wsl;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -20,9 +21,12 @@ use crate::models::{
     DetectedProjectInfo, ExternalPortOccupant, Position, ProjectConfig, ProjectEdge,
     ProjectRuntime, ProjectStatus, WarplanStore,
 };
-use crate::ports::{find_external_port_occupant, mark_port_conflicts, scan_project_ports};
+use crate::ports::{
+    find_external_port_occupant, find_next_available_port as find_next_free_port,
+    mark_port_conflicts, scan_project_ports,
+};
 use crate::process::{kill_process_tree, ProcessManager};
-use crate::proxy::{start_proxy_server, ProxyState};
+use crate::proxy::{bind_proxy_listener, serve_proxy_listener, ProxyState};
 use crate::storage::{
     add_edge, default_store_path, load_store, remove_edge, remove_project, save_store,
     update_project_position as store_update_position, upsert_project as store_upsert_project,
@@ -33,6 +37,7 @@ pub struct AppState {
     pub store_path: PathBuf,
     pub store: Mutex<WarplanStore>,
     pub proxy_projects: Arc<RwLock<Vec<ProjectConfig>>>,
+    pub proxy_shutdown: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub process_manager: ProcessManager,
 }
 
@@ -151,6 +156,7 @@ fn start_project(
     app: AppHandle,
     state: State<AppState>,
     project_id: String,
+    port_override: Option<u16>,
 ) -> Result<(), String> {
     let project = {
         let store = state.store.lock().unwrap();
@@ -161,7 +167,30 @@ fn start_project(
             .cloned()
             .ok_or_else(|| "Proyecto no encontrado".to_string())?
     };
-    state.process_manager.start_project(&app, &project)
+    state
+        .process_manager
+        .start_project(&app, &project, port_override)
+}
+
+#[tauri::command]
+fn find_next_available_port(state: State<AppState>, base_port: u16) -> Option<u16> {
+    let store = state.store.lock().unwrap();
+    let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
+    let runtimes = state.process_manager.snapshot_runtimes(&ids);
+
+    let mut reserved = HashSet::new();
+    for rt in runtimes {
+        if matches!(rt.status, ProjectStatus::Running | ProjectStatus::Starting) {
+            if let Some(p) = rt.effective_web_port {
+                reserved.insert(p);
+            }
+            for port_info in rt.ports {
+                reserved.insert(port_info.port);
+            }
+        }
+    }
+
+    find_next_free_port(base_port, &reserved)
 }
 
 #[tauri::command]
@@ -189,7 +218,42 @@ fn stop_all_projects(app: AppHandle, state: State<AppState>) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn update_proxy_port(state: State<AppState>, proxy_port: u16) -> Result<WarplanStore, String> {
+async fn update_proxy_port(
+    state: State<'_, AppState>,
+    proxy_port: u16,
+) -> Result<WarplanStore, String> {
+    if proxy_port == 0 {
+        return Err("El puerto del proxy debe estar entre 1 y 65535".to_string());
+    }
+
+    let current_port = {
+        let store = state.store.lock().unwrap();
+        store.proxy_port
+    };
+    if proxy_port == current_port {
+        return Ok(state.store.lock().unwrap().clone());
+    }
+
+    // Validar que el nuevo puerto esté libre antes de apagar el proxy actual
+    let listener = bind_proxy_listener(proxy_port).await?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+
+    {
+        let mut guard = state.proxy_shutdown.lock().unwrap();
+        if let Some(old_tx) = guard.take() {
+            let _ = old_tx.send(());
+        }
+        *guard = Some(tx);
+    }
+
+    let proxy_state = ProxyState {
+        projects: state.proxy_projects.clone(),
+        process_manager: state.process_manager.clone(),
+    };
+    tauri::async_runtime::spawn(async move {
+        serve_proxy_listener(listener, proxy_state, rx).await;
+    });
+
     let mut store = state.store.lock().unwrap();
     store.proxy_port = proxy_port;
     save_store(&state.store_path, &store)?;
@@ -369,10 +433,13 @@ pub fn run() {
     let proxy_projects = Arc::new(RwLock::new(store.projects.clone()));
     let process_manager = ProcessManager::new();
 
+    let (proxy_tx, proxy_rx) = tokio::sync::oneshot::channel();
+
     let app_state = AppState {
         store_path,
         store: Mutex::new(store),
         proxy_projects: proxy_projects.clone(),
+        proxy_shutdown: Mutex::new(Some(proxy_tx)),
         process_manager: process_manager.clone(),
     };
 
@@ -394,6 +461,7 @@ pub fn run() {
             add_project_edge,
             delete_project_edge,
             start_project,
+            find_next_available_port,
             stop_project,
             stop_all_projects,
             update_proxy_port,
@@ -408,7 +476,10 @@ pub fn run() {
             spawn_port_monitor(handle);
 
             tauri::async_runtime::spawn(async move {
-                start_proxy_server(proxy_port, proxy_state).await;
+                match bind_proxy_listener(proxy_port).await {
+                    Ok(listener) => serve_proxy_listener(listener, proxy_state, proxy_rx).await,
+                    Err(err) => eprintln!("[Warplan Proxy] {err}"),
+                }
             });
 
             Ok(())

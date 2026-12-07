@@ -11,6 +11,7 @@ use sysinfo::{Pid, Signal, System};
 use tauri::{AppHandle, Emitter};
 
 use crate::models::{ProjectConfig, ProjectLogEvent, ProjectRuntime, ProjectStatus};
+use crate::wsl::{parse_wsl_path, shell_single_quote};
 
 /// Representa un proceso activo lanzado mediante PTY
 struct ActiveProcess {
@@ -82,7 +83,12 @@ impl ProcessManager {
     }
 
     /// Inicia el servidor de un proyecto dentro de un pseudo-terminal (PTY)
-    pub fn start_project(&self, app: &AppHandle, project: &ProjectConfig) -> Result<(), String> {
+    pub fn start_project(
+        &self,
+        app: &AppHandle,
+        project: &ProjectConfig,
+        port_override: Option<u16>,
+    ) -> Result<(), String> {
         {
             let procs = self.processes.lock().unwrap();
             if procs.contains_key(&project.id) {
@@ -90,10 +96,17 @@ impl ProcessManager {
             }
         }
 
+        let is_wsl = parse_wsl_path(&project.path).is_some();
         let project_dir = Path::new(&project.path);
-        if !project_dir.exists() {
+        if !is_wsl && !project_dir.exists() {
             return Err(format!("La carpeta del proyecto no existe: {}", project.path));
         }
+
+        let effective_port = port_override.or(project.web_port);
+        let effective_command = match port_override {
+            Some(port) => apply_port_override(&project.command, port),
+            None => project.command.clone(),
+        };
 
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -105,11 +118,11 @@ impl ProcessManager {
             })
             .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
 
-        let cmd = build_shell_command(&project.command, project_dir);
+        let cmd = build_shell_command(&effective_command, &project.path, project_dir, port_override);
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| format!("No se pudo iniciar '{}': {e}", project.command))?;
+            .map_err(|e| format!("No se pudo iniciar '{}': {e}", effective_command))?;
 
         let pid = child.process_id();
         let killer = child.clone_killer();
@@ -125,7 +138,7 @@ impl ProcessManager {
                 ActiveProcess {
                     pid,
                     project_path: project.path.clone(),
-                    command: project.command.clone(),
+                    command: effective_command,
                     master: pair.master,
                     killer,
                     stopping_manually: false,
@@ -138,6 +151,7 @@ impl ProcessManager {
             status: ProjectStatus::Starting,
             pid,
             ports: Vec::new(),
+            effective_web_port: effective_port,
             last_error: None,
         };
         self.set_runtime(runtime.clone());
@@ -147,7 +161,6 @@ impl ProcessManager {
         let manager_probe = self.clone();
         let app_probe = app.clone();
         let project_id_probe = project.id.clone();
-        let web_port_probe = project.web_port;
         thread::spawn(move || {
             for _ in 0..25 {
                 thread::sleep(Duration::from_millis(400));
@@ -157,7 +170,7 @@ impl ProcessManager {
                     return;
                 }
 
-                if let Some(port) = web_port_probe {
+                if let Some(port) = effective_port {
                     if is_local_port_reachable(port) {
                         if let Some(promoted) = manager_probe.promote_to_running(&project_id_probe) {
                             let _ = app_probe.emit("runtime-updated", &promoted);
@@ -276,10 +289,7 @@ impl ProcessManager {
 
             // Si el proyecto usa Docker Compose (directo o vía make server), bajamos los contenedores
             if uses_docker_compose(&project_path, &command) {
-                let _ = std::process::Command::new("docker")
-                    .args(["compose", "down"])
-                    .current_dir(&project_path)
-                    .output();
+                run_docker_compose_down(&project_path);
             }
 
             let stopped = ProjectRuntime::stopped(id_owned);
@@ -309,10 +319,7 @@ impl ProcessManager {
                 kill_process_tree(root);
             }
             if uses_docker_compose(&path, &cmd) {
-                let _ = std::process::Command::new("docker")
-                    .args(["compose", "down"])
-                    .current_dir(path)
-                    .output();
+                run_docker_compose_down(&path);
             }
         }
     }
@@ -341,8 +348,81 @@ fn is_local_port_reachable(port: u16) -> bool {
     TcpStream::connect_timeout(&v6, timeout).is_ok()
 }
 
-/// Construye el comando usando la shell del sistema para heredar PATH completo (nvm, rbenv, homebrew)
-fn build_shell_command(command: &str, working_dir: &Path) -> CommandBuilder {
+/// Ejecuta `docker compose down` en local o dentro de WSL si la ruta pertenece a WSL
+fn run_docker_compose_down(project_path: &str) {
+    if let Some(wsl) = parse_wsl_path(project_path) {
+        let _ = std::process::Command::new("wsl.exe")
+            .args([
+                "-d",
+                &wsl.distro,
+                "--cd",
+                &wsl.linux_path,
+                "--",
+                "docker",
+                "compose",
+                "down",
+            ])
+            .output();
+    } else {
+        let _ = std::process::Command::new("docker")
+            .args(["compose", "down"])
+            .current_dir(project_path)
+            .output();
+    }
+}
+
+/// Adapta comandos comunes cuando el usuario elige iniciar en un puerto alternativo
+pub fn apply_port_override(command: &str, port: u16) -> String {
+    let trimmed = command.trim();
+    let lower = trimmed.to_lowercase();
+
+    if (lower.contains("rails s") || lower.contains("rails server"))
+        && !lower.contains(" -p")
+        && !lower.contains("--port")
+    {
+        return format!("{trimmed} -p {port}");
+    }
+
+    if lower.contains("manage.py runserver") && !trimmed.contains(':') {
+        return format!("{trimmed} 0.0.0.0:{port}");
+    }
+
+    if lower.contains("vite") && !lower.contains("--port") {
+        return format!("{trimmed} --port {port}");
+    }
+
+    trimmed.to_string()
+}
+
+/// Construye el comando usando la shell del sistema (o `wsl.exe` en rutas UNC de WSL en Windows)
+fn build_shell_command(
+    command: &str,
+    raw_path: &str,
+    working_dir: &Path,
+    port_override: Option<u16>,
+) -> CommandBuilder {
+    if let Some(wsl) = parse_wsl_path(raw_path) {
+        let full_cmd = if let Some(port) = port_override {
+            format!("export PORT={port} VITE_PORT={port} WEB_PORT={port}; {command}")
+        } else {
+            command.to_string()
+        };
+        let mut cmd = CommandBuilder::new("wsl.exe");
+        cmd.args([
+            "-d",
+            &wsl.distro,
+            "--cd",
+            &wsl.linux_path,
+            "--",
+            "bash",
+            "-lic",
+            &full_cmd,
+        ]);
+        // Evitar pasar una ruta UNC como cwd de Windows (cmd.exe la rechaza)
+        let _ = shell_single_quote(&wsl.linux_path);
+        return cmd;
+    }
+
     #[cfg(unix)]
     {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
@@ -350,6 +430,12 @@ fn build_shell_command(command: &str, working_dir: &Path) -> CommandBuilder {
         cmd.args(["-ilc", command]);
         cmd.cwd(working_dir);
         cmd.env("TERM", "xterm-256color");
+        if let Some(port) = port_override {
+            let port_str = port.to_string();
+            cmd.env("PORT", &port_str);
+            cmd.env("VITE_PORT", &port_str);
+            cmd.env("WEB_PORT", &port_str);
+        }
         cmd
     }
 
@@ -358,6 +444,12 @@ fn build_shell_command(command: &str, working_dir: &Path) -> CommandBuilder {
         let mut cmd = CommandBuilder::new("cmd.exe");
         cmd.args(["/C", command]);
         cmd.cwd(working_dir);
+        if let Some(port) = port_override {
+            let port_str = port.to_string();
+            cmd.env("PORT", &port_str);
+            cmd.env("VITE_PORT", &port_str);
+            cmd.env("WEB_PORT", &port_str);
+        }
         cmd
     }
 }
@@ -425,11 +517,22 @@ mod tests {
             status: ProjectStatus::Starting,
             pid: Some(42),
             ports: vec![],
+            effective_web_port: None,
             last_error: None,
         });
 
         let promoted = manager.promote_to_running("p1").unwrap();
         assert_eq!(promoted.status, ProjectStatus::Running);
         assert!(manager.promote_to_running("p1").is_none());
+    }
+
+    #[test]
+    fn adapta_comandos_cuando_hay_port_override() {
+        assert_eq!(apply_port_override("rails s", 3001), "rails s -p 3001");
+        assert_eq!(
+            apply_port_override("python manage.py runserver", 8001),
+            "python manage.py runserver 0.0.0.0:8001"
+        );
+        assert_eq!(apply_port_override("make server", 3001), "make server");
     }
 }

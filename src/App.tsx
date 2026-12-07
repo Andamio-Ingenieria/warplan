@@ -17,12 +17,15 @@ import {
 } from "@xyflow/react";
 import {
   AlertTriangle,
+  Check,
   Map as MapIcon,
   Moon,
+  Pencil,
   Plus,
   Radiation,
   Radio,
   Sun,
+  X,
 } from "lucide-react";
 
 import { ActivePortsPanel } from "./components/ActivePortsPanel";
@@ -84,17 +87,25 @@ export function App() {
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerWarning, setBannerWarning] = useState<string | null>(null);
+  const [editingProxyPort, setEditingProxyPort] = useState(false);
+  const [proxyPortDraft, setProxyPortDraft] = useState("8080");
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [pendingConflict, setPendingConflict] = useState<{
     target: ProjectConfig;
+    conflictMemberId: string;
     groupIds: string[];
     conflicting: ProjectConfig | null;
     externalOccupant: ExternalPortOccupant | null;
     port: number;
+    suggestedPort: number | null;
   } | null>(null);
 
   const runStartGroup = useCallback(
-    async (primaryId: string, groupIds: string[]) => {
+    async (
+      primaryId: string,
+      groupIds: string[],
+      portOverrideByProject?: Record<string, number>,
+    ) => {
       setBannerError(null);
       setSelectedLogsId(primaryId);
       for (const id of groupIds) {
@@ -103,13 +114,38 @@ export function App() {
           continue;
         }
         try {
-          await invoke("start_project", { projectId: id });
+          await invoke("start_project", {
+            projectId: id,
+            portOverride: portOverrideByProject?.[id] ?? null,
+          });
         } catch (err) {
           setBannerError(String(err));
         }
       }
     },
     [runtimes],
+  );
+
+  const openConflictDialog = useCallback(
+    async (params: {
+      target: ProjectConfig;
+      conflictMemberId: string;
+      groupIds: string[];
+      conflicting: ProjectConfig | null;
+      externalOccupant: ExternalPortOccupant | null;
+      port: number;
+    }) => {
+      let suggestedPort: number | null = null;
+      try {
+        suggestedPort = await invoke<number | null>("find_next_available_port", {
+          basePort: params.port,
+        });
+      } catch {
+        suggestedPort = params.port + 1;
+      }
+      setPendingConflict({ ...params, suggestedPort });
+    },
+    [],
   );
 
   const handleStart = useCallback(
@@ -131,8 +167,9 @@ export function App() {
           runtimes,
         );
         if (conflict) {
-          setPendingConflict({
+          await openConflictDialog({
             target,
+            conflictMemberId: member.id,
             groupIds,
             conflicting: conflict.conflictingProject,
             externalOccupant: null,
@@ -152,8 +189,9 @@ export function App() {
             { port: member.webPort },
           );
           if (external) {
-            setPendingConflict({
+            await openConflictDialog({
               target,
+              conflictMemberId: member.id,
               groupIds,
               conflicting: null,
               externalOccupant: external,
@@ -168,7 +206,7 @@ export function App() {
 
       await runStartGroup(projectId, groupIds);
     },
-    [store.projects, store.edges, runtimes, runStartGroup],
+    [store.projects, store.edges, runtimes, runStartGroup, openConflictDialog],
   );
 
   const handleStop = useCallback(
@@ -483,6 +521,25 @@ export function App() {
     }
   }
 
+  async function handleSaveProxyPort() {
+    const parsed = Number(proxyPortDraft.trim());
+    if (Number.isNaN(parsed) || parsed < 1 || parsed > 65535) {
+      setBannerError("El puerto del proxy debe estar entre 1 y 65535.");
+      return;
+    }
+
+    try {
+      const nextStore = await invoke<WarplanStore>("update_proxy_port", {
+        proxyPort: parsed,
+      });
+      setStore(nextStore);
+      setEditingProxyPort(false);
+      setBannerError(null);
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }
+
   const activeTerrain = useMemo(
     () => resolveTerrain(store.mapTerrain),
     [store.mapTerrain],
@@ -573,9 +630,65 @@ export function App() {
             <h1 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               Warplan
             </h1>
-            <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-              Mapa local · *.localhost:{store.proxyPort}
-            </p>
+            <div className="flex items-center gap-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+              <span>Mapa local · *.localhost</span>
+              {editingProxyPort ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveProxyPort();
+                  }}
+                  className="inline-flex items-center gap-1"
+                >
+                  <span>:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    autoFocus
+                    aria-label="Puerto del proxy local"
+                    value={proxyPortDraft}
+                    onChange={(e) => setProxyPortDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setEditingProxyPort(false);
+                      }
+                    }}
+                    className="w-16 rounded border border-emerald-500 bg-white px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-zinc-900 focus:outline-none dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                  <button
+                    type="submit"
+                    title="Aplicar puerto del proxy"
+                    aria-label="Aplicar puerto del proxy"
+                    className="rounded p-0.5 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"
+                  >
+                    <Check className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProxyPort(false)}
+                    title="Cancelar"
+                    aria-label="Cancelar"
+                    className="rounded p-0.5 text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProxyPortDraft(String(store.proxyPort));
+                    setEditingProxyPort(true);
+                  }}
+                  title="Cambiar puerto del proxy local"
+                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 tabular-nums transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                >
+                  <span>:{store.proxyPort}</span>
+                  <Pencil className="h-2.5 w-2.5 opacity-70" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -814,12 +927,22 @@ export function App() {
         conflictingProject={pendingConflict?.conflicting ?? null}
         externalOccupant={pendingConflict?.externalOccupant ?? null}
         port={pendingConflict?.port ?? null}
+        suggestedPort={pendingConflict?.suggestedPort ?? null}
         onCancel={() => setPendingConflict(null)}
         onStartAnyway={() => {
           const conflict = pendingConflict;
           setPendingConflict(null);
           if (conflict) {
             void runStartGroup(conflict.target.id, conflict.groupIds);
+          }
+        }}
+        onStartOnOtherPort={() => {
+          const conflict = pendingConflict;
+          setPendingConflict(null);
+          if (conflict && conflict.suggestedPort) {
+            void runStartGroup(conflict.target.id, conflict.groupIds, {
+              [conflict.conflictMemberId]: conflict.suggestedPort,
+            });
           }
         }}
         onStopAndStart={() => {
