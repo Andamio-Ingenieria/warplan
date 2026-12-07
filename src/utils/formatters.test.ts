@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildProjectUrl,
+  collectActivePortsList,
   countConflictingPorts,
   findSharedPortBetweenProjects,
   findStartPortConflict,
@@ -109,5 +110,41 @@ describe("formatters", () => {
     };
     const b = { ...a, id: "b", name: "Back", slug: "back", webPort: 3000 };
     expect(findSharedPortBetweenProjects(a, b, {})).toBe(3000);
+  });
+
+  it("consolida y ordena los puertos activos de todos los proyectos", () => {
+    const a = {
+      id: "a",
+      name: "Front",
+      slug: "front",
+      path: "/tmp/a",
+      command: "npm run dev",
+      webPort: 5173,
+      stack: ["Vite"],
+      position: { x: 0, y: 0 },
+    };
+    const b = { ...a, id: "b", name: "API", slug: "api", webPort: 3000 };
+
+    const list = collectActivePortsList([a, b], {
+      a: {
+        projectId: "a",
+        status: "running",
+        pid: 1,
+        ports: [{ port: 5173, service: "vite", source: "local", conflict: false }],
+        lastError: null,
+      },
+      b: {
+        projectId: "b",
+        status: "running",
+        pid: 2,
+        ports: [
+          { port: 5432, service: "postgres", source: "docker", conflict: false },
+          { port: 3000, service: "web", source: "docker", conflict: false },
+        ],
+        lastError: null,
+      },
+    });
+
+    expect(list.map((e) => e.port)).toEqual([3000, 5173, 5432]);
   });
 });
