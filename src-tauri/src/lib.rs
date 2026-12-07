@@ -287,11 +287,16 @@ fn spawn_port_monitor(app: AppHandle) {
             let mut updated_runtimes = Vec::new();
             for (project_id, ports) in ports_by_project.drain() {
                 let mut runtime = state.process_manager.get_runtime(&project_id);
+                let should_promote =
+                    runtime.status == ProjectStatus::Starting && !ports.is_empty();
                 if matches!(
                     runtime.status,
                     ProjectStatus::Running | ProjectStatus::Starting
-                ) && runtime.ports != ports
+                ) && (runtime.ports != ports || should_promote)
                 {
+                    if should_promote {
+                        runtime.status = ProjectStatus::Running;
+                    }
                     runtime.ports = ports;
                     state.process_manager.set_runtime(runtime.clone());
                     updated_runtimes.push(runtime);

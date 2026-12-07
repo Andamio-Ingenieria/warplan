@@ -4,6 +4,7 @@ import {
   Container,
   ExternalLink,
   Folder,
+  Loader2,
   Pencil,
   Play,
   Square,
@@ -19,6 +20,7 @@ export interface ProjectNodeData extends Record<string, unknown> {
   runtime: ProjectRuntime;
   proxyPort: number;
   selectedForLogs: boolean;
+  isDamaged: boolean;
   onStart: (id: string) => void;
   onStop: (id: string) => void;
   onOpenLogs: (id: string) => void;
@@ -51,6 +53,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
     runtime,
     proxyPort,
     selectedForLogs,
+    isDamaged,
     onStart,
     onStop,
     onOpenLogs,
@@ -59,7 +62,9 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
     onOpenUrl,
   } = data;
 
-  const isRunning = runtime.status === "running" || runtime.status === "starting";
+  const isStarting = runtime.status === "starting";
+  const isRunning = runtime.status === "running";
+  const isActive = isRunning || isStarting;
   const isError = runtime.status === "error";
   const localUrl = buildProjectUrl(project.slug, proxyPort);
   const hasConflict = runtime.ports.some((p) => p.conflict);
@@ -68,15 +73,19 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
   return (
     <div
       className={`w-[320px] rounded-xl border bg-zinc-900/95 shadow-lg transition-colors ${
+        isDamaged ? "warplan-damage " : ""
+      }${
         hasConflict
           ? "border-amber-500/70"
           : isRunning
             ? "border-emerald-500/60"
-            : isError
-              ? "border-rose-500/60"
-              : selectedForLogs
-                ? "border-zinc-500"
-                : "border-zinc-800"
+            : isStarting
+              ? "border-amber-500/50"
+              : isError
+                ? "border-rose-500/60"
+                : selectedForLogs
+                  ? "border-zinc-500"
+                  : "border-zinc-800"
       }`}
     >
       {/* Conectores para enlazar dependencias entre servicios (ej. Web -> API) */}
@@ -100,9 +109,11 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
               className={`h-2 w-2 shrink-0 rounded-full ${
                 isRunning
                   ? "bg-emerald-400"
-                  : isError
-                    ? "bg-rose-500"
-                    : "bg-zinc-600"
+                  : isStarting
+                    ? "bg-amber-400"
+                    : isError
+                      ? "bg-rose-500"
+                      : "bg-zinc-600"
               }`}
             />
             <TechIcon tech={primaryTech} className="h-4 w-4 shrink-0" />
@@ -132,17 +143,24 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
           </div>
         </div>
 
-        {/* Botón principal Iniciar / Detener */}
+        {/* Botón principal Iniciar / Iniciando / Detener */}
         <button
           type="button"
-          onClick={() => (isRunning ? onStop(project.id) : onStart(project.id))}
-          className={`nodrag inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-            isRunning
-              ? "bg-rose-500/12 text-rose-300 ring-1 ring-rose-500/35 hover:bg-rose-500/20"
-              : "bg-emerald-500/12 text-emerald-300 ring-1 ring-emerald-500/35 hover:bg-emerald-500/20"
+          onClick={() => (isActive ? onStop(project.id) : onStart(project.id))}
+          className={`nodrag inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ${
+            isStarting
+              ? "warplan-boot-btn"
+              : isRunning
+                ? "bg-rose-500/12 text-rose-300 ring-1 ring-rose-500/35 transition-colors hover:bg-rose-500/20"
+                : "bg-emerald-500/12 text-emerald-300 ring-1 ring-emerald-500/35 transition-colors hover:bg-emerald-500/20"
           }`}
         >
-          {isRunning ? (
+          {isStarting ? (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Iniciando
+            </>
+          ) : isRunning ? (
             <>
               <Square className="h-3 w-3 fill-current" />
               Detener
@@ -193,7 +211,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
 
           {runtime.ports.length === 0 ? (
             <p className="font-mono text-[11px] text-zinc-500">
-              {isRunning ? "Escaneando puertos..." : "Sin puertos activos"}
+              {isActive ? "Escaneando puertos..." : "Sin puertos activos"}
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">

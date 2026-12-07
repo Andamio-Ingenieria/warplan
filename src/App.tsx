@@ -63,6 +63,7 @@ export function App() {
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
+  const [damagedIds, setDamagedIds] = useState<Record<string, boolean>>({});
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerWarning, setBannerWarning] = useState<string | null>(null);
@@ -168,14 +169,38 @@ export function App() {
     [store.edges],
   );
 
+  const triggerDamage = useCallback((projectIds: string[]) => {
+    if (projectIds.length === 0) return;
+    setDamagedIds((prev) => {
+      const next = { ...prev };
+      for (const id of projectIds) {
+        next[id] = true;
+      }
+      return next;
+    });
+    setTimeout(() => {
+      setDamagedIds((prev) => {
+        const next = { ...prev };
+        for (const id of projectIds) {
+          delete next[id];
+        }
+        return next;
+      });
+    }, 520);
+  }, []);
+
   const handleStopAll = useCallback(async () => {
     setBannerError(null);
+    const activeIds = Object.values(runtimes)
+      .filter((r) => r.status === "running" || r.status === "starting")
+      .map((r) => r.projectId);
+    triggerDamage(activeIds);
     try {
       await invoke("stop_all_projects");
     } catch (err) {
       setBannerError(String(err));
     }
-  }, []);
+  }, [runtimes, triggerDamage]);
 
   const handleRestart = useCallback(
     async (projectId: string) => {
@@ -264,38 +289,45 @@ export function App() {
     };
   }, []);
 
-  // Sincronizar nodos de React Flow cuando cambian proyectos, runtimes o selección de logs
+  // Sincronizar nodos de React Flow preservando `measured` y estado interno para no ocultar nodos
   useEffect(() => {
-    setNodes(
-      store.projects.map((project) => ({
-        id: project.id,
-        type: "projectNode",
-        position: project.position,
-        data: {
-          project,
-          runtime: runtimes[project.id] ?? {
-            projectId: project.id,
-            status: "stopped",
-            pid: null,
-            ports: [],
-            lastError: null,
+    setNodes((prevNodes) => {
+      const prevById = new Map(prevNodes.map((n) => [n.id, n]));
+      return store.projects.map((project) => {
+        const existing = prevById.get(project.id);
+        return {
+          ...existing,
+          id: project.id,
+          type: "projectNode",
+          position: existing?.dragging ? existing.position : project.position,
+          data: {
+            project,
+            runtime: runtimes[project.id] ?? {
+              projectId: project.id,
+              status: "stopped",
+              pid: null,
+              ports: [],
+              lastError: null,
+            },
+            proxyPort: store.proxyPort,
+            selectedForLogs: selectedLogsId === project.id,
+            isDamaged: Boolean(damagedIds[project.id]),
+            onStart: handleStart,
+            onStop: handleStop,
+            onOpenLogs: setSelectedLogsId,
+            onEdit: handleEdit,
+            onDelete: handleDelete,
+            onOpenUrl: handleOpenUrl,
           },
-          proxyPort: store.proxyPort,
-          selectedForLogs: selectedLogsId === project.id,
-          onStart: handleStart,
-          onStop: handleStop,
-          onOpenLogs: setSelectedLogsId,
-          onEdit: handleEdit,
-          onDelete: handleDelete,
-          onOpenUrl: handleOpenUrl,
-        },
-      })),
-    );
+        };
+      });
+    });
   }, [
     store.projects,
     store.proxyPort,
     runtimes,
     selectedLogsId,
+    damagedIds,
     handleStart,
     handleStop,
     handleEdit,
@@ -704,6 +736,9 @@ export function App() {
           void (async () => {
             try {
               if (conflict.conflicting) {
+                triggerDamage(
+                  getConnectedProjectGroup(conflict.conflicting.id, store.edges),
+                );
                 await handleStop(conflict.conflicting.id);
               } else if (conflict.externalOccupant) {
                 await invoke("kill_external_port_occupant", {
