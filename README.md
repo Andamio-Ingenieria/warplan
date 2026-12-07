@@ -128,6 +128,10 @@ make build
 Los instalables se generan en `src-tauri/target/release/bundle/`:
 - **macOS:** `bundle/dmg/Warplan_0.1.0_aarch64.dmg` (o `x64`) y `bundle/macos/Warplan.app`.
   - Ábrelo y arrastra **Warplan.app** a tu carpeta **Aplicaciones** (`/Applications`).
+  - **Nota sobre macOS Gatekeeper:** Si descargas el `.dmg` desde GitHub Releases y macOS indica que la app *"está dañada"* (por no estar notarizada con cuenta Apple Developer), ejecuta una vez en Terminal tras copiarla a `/Applications`:
+    ```sh
+    xattr -cr /Applications/Warplan.app
+    ```
 - **Linux:** `bundle/deb/*.deb` y `bundle/appimage/*.AppImage`.
 - **Windows:** `bundle/msi/*.msi` y `bundle/nsis/*-setup.exe`.
 
