@@ -54,12 +54,12 @@ export function PortConflictModal({
       ref={dialogRef}
       aria-labelledby="conflict-modal-title"
       onClose={onCancel}
-      className="m-auto w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-0 text-zinc-100 shadow-2xl"
+      className="m-auto w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
     >
-      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+      <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
         <div className="flex items-center gap-2.5">
-          <AlertTriangle className="h-4 w-4 text-amber-400" />
-          <h1 id="conflict-modal-title" className="text-sm font-semibold text-zinc-100">
+          <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <h1 id="conflict-modal-title" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Puerto :{port} en uso
           </h1>
         </div>
@@ -67,39 +67,39 @@ export function PortConflictModal({
           type="button"
           onClick={onCancel}
           aria-label="Cerrar diálogo"
-          className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="space-y-3 p-5 text-xs leading-relaxed text-zinc-300">
+      <div className="space-y-3 p-5 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
         <p>
           {conflictingProject ? "El proyecto " : "El proceso externo "}
-          <span className="font-semibold text-zinc-100">{occupantLabel}</span>{" "}
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">{occupantLabel}</span>{" "}
           ya está ocupando el puerto{" "}
-          <span className="font-mono tabular-nums text-amber-300">:{port}</span>.
+          <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">:{port}</span>.
         </p>
-        <p className="text-zinc-400">
+        <p className="text-zinc-500 dark:text-zinc-400">
           ¿Quieres {conflictingProject ? "detener" : "terminar"}{" "}
-          <span className="font-medium text-zinc-200">{occupantLabel}</span> antes
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">{occupantLabel}</span> antes
           de iniciar{" "}
-          <span className="font-medium text-zinc-200">{targetProject?.name}</span>?
+          <span className="font-medium text-zinc-800 dark:text-zinc-200">{targetProject?.name}</span>?
         </p>
       </div>
 
-      <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-800 px-5 py-4">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
+          className="rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
         >
           Cancelar
         </button>
         <button
           type="button"
           onClick={onStartAnyway}
-          className="rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
+          className="rounded-lg border border-zinc-300 px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
         >
           Iniciar igual
         </button>
@@ -107,7 +107,7 @@ export function PortConflictModal({
           type="button"
           autoFocus
           onClick={onStopAndStart}
-          className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400"
+          className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
         >
           {conflictingProject ? "Detener e iniciar" : "Terminar e iniciar"}
         </button>

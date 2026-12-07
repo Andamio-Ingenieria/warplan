@@ -15,7 +15,16 @@ import {
   type NodeChange,
   type Viewport,
 } from "@xyflow/react";
-import { AlertTriangle, Map as MapIcon, Plus, Radiation, Radio, Shield } from "lucide-react";
+import {
+  AlertTriangle,
+  Map as MapIcon,
+  Moon,
+  Plus,
+  Radiation,
+  Radio,
+  Shield,
+  Sun,
+} from "lucide-react";
 
 import { ActivePortsPanel } from "./components/ActivePortsPanel";
 import { DeletableEdge, type WarplanEdge } from "./components/DeletableEdge";
@@ -30,6 +39,7 @@ import type {
   ProjectConfig,
   ProjectLogEvent,
   ProjectRuntime,
+  ThemeMode,
   WarplanStore,
 } from "./types";
 import {
@@ -41,7 +51,12 @@ import {
   getProjectColor,
   getProjectInitials,
 } from "./utils/formatters";
-import { resolveTerrain, TERRAIN_OPTIONS, type TerrainId } from "./utils/terrains";
+import {
+  getTerrainThemeClasses,
+  resolveTerrain,
+  TERRAIN_OPTIONS,
+  type TerrainId,
+} from "./utils/terrains";
 
 const nodeTypes = {
   projectNode: ProjectNode,
@@ -57,6 +72,7 @@ export function App() {
     projects: [],
     edges: [],
     mapTerrain: "dark",
+    theme: "dark",
   });
   const [runtimes, setRuntimes] = useState<Record<string, ProjectRuntime>>({});
   const [logsByProject, setLogsByProject] = useState<Record<string, string>>({});
@@ -439,9 +455,43 @@ export function App() {
     }
   }
 
+  const activeTheme: ThemeMode = store.theme === "light" ? "light" : "dark";
+
+  // Sincronizar clase .dark, meta color-scheme y caché local
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", activeTheme === "dark");
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", activeTheme);
+    }
+    try {
+      localStorage.setItem("warplan-theme", activeTheme);
+    } catch {
+      // Ignorar si el almacenamiento local no está disponible
+    }
+  }, [activeTheme]);
+
+  async function handleToggleTheme() {
+    const nextTheme: ThemeMode = activeTheme === "dark" ? "light" : "dark";
+    setStore((prev) => ({ ...prev, theme: nextTheme }));
+    try {
+      const nextStore = await invoke<WarplanStore>("update_theme", {
+        theme: nextTheme,
+      });
+      setStore(nextStore);
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }
+
   const activeTerrain = useMemo(
     () => resolveTerrain(store.mapTerrain),
     [store.mapTerrain],
+  );
+
+  const terrainTheme = useMemo(
+    () => getTerrainThemeClasses(activeTerrain, activeTheme),
+    [activeTerrain, activeTheme],
   );
 
   const activeCount = useMemo(
@@ -511,54 +561,72 @@ export function App() {
   );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* Barra superior táctica */}
-      <header className="flex shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900/95 px-5 py-3">
+      <header className="flex shrink-0 items-center justify-between border-b border-zinc-200 bg-white/95 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900/95">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 ring-1 ring-emerald-500/35">
-            <Shield className="h-5 w-5 text-emerald-400" />
+            <Shield className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold tracking-tight text-zinc-100">
+            <h1 className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               Warplan
             </h1>
-            <p className="font-mono text-[11px] text-zinc-400">
+            <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
               Mapa local · *.localhost:{store.proxyPort}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void handleToggleTheme()}
+            title={activeTheme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+            aria-label={activeTheme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+            className="flex items-center justify-center rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          >
+            {activeTheme === "dark" ? (
+              <Sun className="h-3.5 w-3.5" />
+            ) : (
+              <Moon className="h-3.5 w-3.5" />
+            )}
+          </button>
+
           <label
-            className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300"
+            className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
             title="Terreno del mapa"
           >
-            <MapIcon className="h-3.5 w-3.5 text-zinc-400" />
+            <MapIcon className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400" />
             <select
               aria-label="Terreno del mapa"
               value={activeTerrain.id}
               onChange={(e) => void handleTerrainChange(e.target.value as TerrainId)}
-              className="cursor-pointer bg-transparent text-xs text-zinc-200 focus:outline-none"
+              className="cursor-pointer bg-transparent text-xs text-zinc-800 focus:outline-none dark:text-zinc-200"
             >
               {TERRAIN_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id} className="bg-zinc-900 text-zinc-100">
+                <option
+                  key={option.id}
+                  value={option.id}
+                  className="bg-white text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100"
+                >
                   {option.label}
                 </option>
               ))}
             </select>
           </label>
 
-          <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs tabular-nums">
+          <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 font-mono text-xs tabular-nums dark:border-zinc-800 dark:bg-zinc-950">
             <Radio
               className={`h-3.5 w-3.5 ${
-                activeCount > 0 ? "text-emerald-400" : "text-zinc-500"
+                activeCount > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-400 dark:text-zinc-500"
               }`}
             />
-            <span className="text-zinc-300">{activeCount} activos</span>
+            <span className="text-zinc-700 dark:text-zinc-300">{activeCount} activos</span>
           </div>
 
           {conflictCount > 0 && (
-            <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-1.5 font-mono text-xs tabular-nums text-amber-300">
+            <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/12 px-3 py-1.5 font-mono text-xs tabular-nums text-amber-800 dark:border-amber-500/45 dark:bg-amber-500/10 dark:text-amber-300">
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>{conflictCount} conflicto(s) de puerto</span>
             </div>
@@ -569,7 +637,7 @@ export function App() {
             onClick={() => setStopAllConfirmOpen(true)}
             disabled={activeCount === 0}
             title="Apagar todos los servidores activos"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-35 dark:text-rose-300"
           >
             <Radiation className="h-4 w-4" />
             Apagar todo
@@ -581,7 +649,7 @@ export function App() {
               setEditingProject(null);
               setModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
           >
             <Plus className="h-4 w-4" />
             Nuevo proyecto
@@ -590,7 +658,7 @@ export function App() {
       </header>
 
       {bannerWarning && (
-        <div className="flex items-center justify-between border-b border-amber-500/40 bg-amber-500/10 px-5 py-2 text-xs text-amber-300">
+        <div className="flex items-center justify-between border-b border-amber-500/40 bg-amber-500/12 px-5 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{bannerWarning}</span>
@@ -606,7 +674,7 @@ export function App() {
       )}
 
       {bannerError && (
-        <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-500/10 px-5 py-2 text-xs text-rose-300">
+        <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-500/12 px-5 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
           <span>{bannerError}</span>
           <button
             type="button"
@@ -636,19 +704,19 @@ export function App() {
         )}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 ${activeTerrain.overlayClass}`}
+          className={`pointer-events-none absolute inset-0 ${terrainTheme.overlayClass}`}
         />
 
         {store.projects.length === 0 ? (
           <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 text-center">
-            <div className="max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/85 p-8 backdrop-blur-sm">
-              <Shield className="mx-auto h-10 w-10 text-emerald-400" />
-              <h2 className="mt-3 text-base font-medium text-zinc-100">
+            <div className="max-w-md rounded-2xl border border-zinc-200 bg-white/90 p-8 backdrop-blur-sm dark:border-zinc-800 dark:bg-zinc-900/85">
+              <Shield className="mx-auto h-10 w-10 text-emerald-600 dark:text-emerald-400" />
+              <h2 className="mt-3 text-base font-medium text-zinc-900 dark:text-zinc-100">
                 Tu Mapa de Guerra está vacío
               </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
                 Agrega tu primer proyecto local para detectar su stack, asignar una URL
-                <code className="mx-1 text-emerald-400">*.localhost</code> y controlar su
+                <code className="mx-1 text-emerald-700 dark:text-emerald-400">*.localhost</code> y controlar su
                 servidor y puertos en vivo.
               </p>
               <button
@@ -657,7 +725,7 @@ export function App() {
                   setEditingProject(null);
                   setModalOpen(true);
                 }}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-zinc-950 dark:hover:bg-emerald-400"
               >
                 <Plus className="h-4 w-4" />
                 Agregar primer proyecto
@@ -677,7 +745,7 @@ export function App() {
             onInit={(instance) => setViewport(instance.getViewport())}
             onMove={(_, nextViewport) => setViewport(nextViewport)}
             fitView
-            colorMode="dark"
+            colorMode={activeTheme}
             className="relative z-10"
             style={{ backgroundColor: "transparent" }}
           >
@@ -685,14 +753,18 @@ export function App() {
               variant={BackgroundVariant.Dots}
               gap={22}
               size={1.1}
-              color={activeTerrain.dotColor}
+              color={terrainTheme.dotColor}
               bgColor="transparent"
             />
             <Controls />
             <MiniMap
               nodeColor={(node) => getProjectColor(node.id)}
               nodeComponent={renderMiniMapNode}
-              maskColor="rgba(9, 9, 11, 0.78)"
+              maskColor={
+                activeTheme === "light"
+                  ? "rgba(244, 244, 245, 0.72)"
+                  : "rgba(9, 9, 11, 0.78)"
+              }
             />
           </ReactFlow>
         )}
@@ -711,6 +783,7 @@ export function App() {
         project={selectedProject}
         runtime={selectedProject ? runtimes[selectedProject.id] ?? null : null}
         logsBuffer={selectedProject ? logsByProject[selectedProject.id] ?? "" : ""}
+        theme={activeTheme}
         onClear={(id) =>
           setLogsByProject((prev) => ({
             ...prev,

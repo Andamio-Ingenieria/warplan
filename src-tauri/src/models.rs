@@ -42,6 +42,11 @@ fn default_map_terrain() -> String {
     "dark".to_string()
 }
 
+/// Tema visual por defecto de Warplan
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
 /// Estado completo persistido en warplan.json
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +57,8 @@ pub struct WarplanStore {
     pub edges: Vec<ProjectEdge>,
     #[serde(default = "default_map_terrain")]
     pub map_terrain: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
 }
 
 impl Default for WarplanStore {
@@ -61,6 +68,7 @@ impl Default for WarplanStore {
             projects: Vec::new(),
             edges: Vec::new(),
             map_terrain: default_map_terrain(),
+            theme: default_theme(),
         }
     }
 }
