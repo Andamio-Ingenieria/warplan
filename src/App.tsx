@@ -15,13 +15,16 @@ import {
   type NodeChange,
   type Viewport,
 } from "@xyflow/react";
-import { AlertTriangle, Map as MapIcon, Plus, Radio, Shield } from "lucide-react";
+import { AlertTriangle, Map as MapIcon, Plus, Radiation, Radio, Shield } from "lucide-react";
 
+import { DeletableEdge, type WarplanEdge } from "./components/DeletableEdge";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { PortConflictModal } from "./components/PortConflictModal";
 import { ProjectModal } from "./components/ProjectModal";
 import { ProjectNode, type WarplanNode } from "./components/ProjectNode";
+import { StopAllModal } from "./components/StopAllModal";
 import type {
+  ExternalPortOccupant,
   InitialWarplanState,
   ProjectConfig,
   ProjectLogEvent,
@@ -30,7 +33,9 @@ import type {
 } from "./types";
 import {
   countConflictingPorts,
+  findSharedPortBetweenProjects,
   findStartPortConflict,
+  getConnectedProjectGroup,
   getProjectColor,
   getProjectInitials,
 } from "./utils/formatters";
@@ -38,6 +43,10 @@ import { resolveTerrain, TERRAIN_OPTIONS, type TerrainId } from "./utils/terrain
 
 const nodeTypes = {
   projectNode: ProjectNode,
+};
+
+const edgeTypes = {
+  warplanEdge: DeletableEdge,
 };
 
 export function App() {
@@ -53,49 +62,116 @@ export function App() {
 
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerWarning, setBannerWarning] = useState<string | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [pendingConflict, setPendingConflict] = useState<{
     target: ProjectConfig;
-    conflicting: ProjectConfig;
+    groupIds: string[];
+    conflicting: ProjectConfig | null;
+    externalOccupant: ExternalPortOccupant | null;
     port: number;
   } | null>(null);
 
-  const runStartProject = useCallback(async (projectId: string) => {
-    setBannerError(null);
-    setSelectedLogsId(projectId);
-    try {
-      await invoke("start_project", { projectId });
-    } catch (err) {
-      setBannerError(String(err));
-    }
-  }, []);
+  const runStartGroup = useCallback(
+    async (primaryId: string, groupIds: string[]) => {
+      setBannerError(null);
+      setSelectedLogsId(primaryId);
+      for (const id of groupIds) {
+        const rt = runtimes[id];
+        if (rt && (rt.status === "running" || rt.status === "starting")) {
+          continue;
+        }
+        try {
+          await invoke("start_project", { projectId: id });
+        } catch (err) {
+          setBannerError(String(err));
+        }
+      }
+    },
+    [runtimes],
+  );
 
   const handleStart = useCallback(
     async (projectId: string) => {
       const target = store.projects.find((p) => p.id === projectId);
       if (!target) return;
 
-      const conflict = findStartPortConflict(target, store.projects, runtimes);
-      if (conflict) {
-        setPendingConflict({
-          target,
-          conflicting: conflict.conflictingProject,
-          port: conflict.port,
-        });
-        return;
+      const groupIds = getConnectedProjectGroup(projectId, store.edges);
+      const groupSet = new Set(groupIds);
+
+      // Revisar conflicto de puertos contra proyectos externos al grupo
+      const externalProjects = store.projects.filter((p) => !groupSet.has(p.id));
+      for (const id of groupIds) {
+        const member = store.projects.find((p) => p.id === id);
+        if (!member) continue;
+        const conflict = findStartPortConflict(
+          member,
+          [member, ...externalProjects],
+          runtimes,
+        );
+        if (conflict) {
+          setPendingConflict({
+            target,
+            groupIds,
+            conflicting: conflict.conflictingProject,
+            externalOccupant: null,
+            port: conflict.port,
+          });
+          return;
+        }
       }
 
-      await runStartProject(projectId);
+      // Revisar si algún puerto web del grupo está ocupado por un proceso externo a Warplan
+      for (const id of groupIds) {
+        const member = store.projects.find((p) => p.id === id);
+        if (!member?.webPort) continue;
+        try {
+          const external = await invoke<ExternalPortOccupant | null>(
+            "check_external_port_occupant",
+            { port: member.webPort },
+          );
+          if (external) {
+            setPendingConflict({
+              target,
+              groupIds,
+              conflicting: null,
+              externalOccupant: external,
+              port: external.port,
+            });
+            return;
+          }
+        } catch {
+          // Si falla la inspección externa, continuamos con el arranque normal
+        }
+      }
+
+      await runStartGroup(projectId, groupIds);
     },
-    [store.projects, runtimes, runStartProject],
+    [store.projects, store.edges, runtimes, runStartGroup],
   );
 
-  const handleStop = useCallback(async (projectId: string) => {
+  const handleStop = useCallback(
+    async (projectId: string) => {
+      setBannerError(null);
+      const groupIds = getConnectedProjectGroup(projectId, store.edges);
+      for (const id of groupIds) {
+        try {
+          await invoke("stop_project", { projectId: id });
+        } catch (err) {
+          setBannerError(String(err));
+        }
+      }
+    },
+    [store.edges],
+  );
+
+  const handleStopAll = useCallback(async () => {
     setBannerError(null);
     try {
-      await invoke("stop_project", { projectId });
+      await invoke("stop_all_projects");
     } catch (err) {
       setBannerError(String(err));
     }
@@ -227,16 +303,39 @@ export function App() {
     handleOpenUrl,
   ]);
 
-  const flowEdges: Edge[] = useMemo(
+  const handleDeleteEdge = useCallback(async (edgeId: string) => {
+    try {
+      const nextStore = await invoke<WarplanStore>("delete_project_edge", {
+        edgeId,
+      });
+      setStore(nextStore);
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }, []);
+
+  const flowEdges: WarplanEdge[] = useMemo(
     () =>
-      store.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        animated: true,
-        style: { stroke: "#34d399", strokeWidth: 2 },
-      })),
-    [store.edges],
+      store.edges.map((e) => {
+        const src = store.projects.find((p) => p.id === e.source);
+        const dst = store.projects.find((p) => p.id === e.target);
+        const sharedPort =
+          src && dst ? findSharedPortBetweenProjects(src, dst, runtimes) : null;
+
+        return {
+          id: e.id,
+          type: "warplanEdge",
+          source: e.source,
+          target: e.target,
+          animated: true,
+          data: { onDeleteEdge: handleDeleteEdge },
+          style: {
+            stroke: sharedPort ? "#f59e0b" : "#34d399",
+            strokeWidth: 2,
+          },
+        };
+      }),
+    [store.edges, store.projects, runtimes, handleDeleteEdge],
   );
 
   const onNodesChange = useCallback((changes: NodeChange<WarplanNode>[]) => {
@@ -256,14 +355,29 @@ export function App() {
     }));
   }, []);
 
-  const onConnect = useCallback(async (connection: Connection) => {
-    if (!connection.source || !connection.target) return;
-    const nextStore = await invoke<WarplanStore>("add_project_edge", {
-      source: connection.source,
-      target: connection.target,
-    });
-    setStore(nextStore);
-  }, []);
+  const onConnect = useCallback(
+    async (connection: Connection) => {
+      if (!connection.source || !connection.target) return;
+      const src = store.projects.find((p) => p.id === connection.source);
+      const dst = store.projects.find((p) => p.id === connection.target);
+
+      if (src && dst) {
+        const sharedPort = findSharedPortBetweenProjects(src, dst, runtimes);
+        if (sharedPort) {
+          setBannerWarning(
+            `Advertencia: "${src.name}" y "${dst.name}" usan el puerto :${sharedPort}. Al iniciarlos juntos generarán conflicto de puertos.`,
+          );
+        }
+      }
+
+      const nextStore = await invoke<WarplanStore>("add_project_edge", {
+        source: connection.source,
+        target: connection.target,
+      });
+      setStore(nextStore);
+    },
+    [store.projects, runtimes],
+  );
 
   const onEdgesDelete = useCallback(async (deleted: Edge[]) => {
     for (const edge of deleted) {
@@ -413,6 +527,17 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setStopAllConfirmOpen(true)}
+            disabled={activeCount === 0}
+            title="Apagar todos los servidores activos"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Radiation className="h-4 w-4" />
+            Apagar todo
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setEditingProject(null);
               setModalOpen(true);
@@ -424,6 +549,22 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {bannerWarning && (
+        <div className="flex items-center justify-between border-b border-amber-500/40 bg-amber-500/10 px-5 py-2 text-xs text-amber-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{bannerWarning}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBannerWarning(null)}
+            className="font-semibold hover:underline"
+          >
+            Entendido
+          </button>
+        </div>
+      )}
 
       {bannerError && (
         <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-500/10 px-5 py-2 text-xs text-rose-300">
@@ -489,6 +630,7 @@ export function App() {
             nodes={nodes}
             edges={flowEdges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onNodeDragStop={onNodeDragStop}
             onConnect={onConnect}
@@ -545,13 +687,14 @@ export function App() {
         isOpen={pendingConflict !== null}
         targetProject={pendingConflict?.target ?? null}
         conflictingProject={pendingConflict?.conflicting ?? null}
+        externalOccupant={pendingConflict?.externalOccupant ?? null}
         port={pendingConflict?.port ?? null}
         onCancel={() => setPendingConflict(null)}
         onStartAnyway={() => {
-          const targetId = pendingConflict?.target.id;
+          const conflict = pendingConflict;
           setPendingConflict(null);
-          if (targetId) {
-            void runStartProject(targetId);
+          if (conflict) {
+            void runStartGroup(conflict.target.id, conflict.groupIds);
           }
         }}
         onStopAndStart={() => {
@@ -559,11 +702,33 @@ export function App() {
           setPendingConflict(null);
           if (!conflict) return;
           void (async () => {
-            await handleStop(conflict.conflicting.id);
+            try {
+              if (conflict.conflicting) {
+                await handleStop(conflict.conflicting.id);
+              } else if (conflict.externalOccupant) {
+                await invoke("kill_external_port_occupant", {
+                  pid: conflict.externalOccupant.pid,
+                  dockerContainer: conflict.externalOccupant.dockerContainer,
+                });
+              }
+            } catch (err) {
+              setBannerError(String(err));
+            }
             setTimeout(() => {
-              void runStartProject(conflict.target.id);
+              void runStartGroup(conflict.target.id, conflict.groupIds);
             }, 1200);
           })();
+        }}
+      />
+
+      {/* Modal de confirmación para apagar todos los servidores */}
+      <StopAllModal
+        isOpen={stopAllConfirmOpen}
+        activeCount={activeCount}
+        onCancel={() => setStopAllConfirmOpen(false)}
+        onConfirm={() => {
+          setStopAllConfirmOpen(false);
+          void handleStopAll();
         }}
       />
     </div>

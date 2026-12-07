@@ -134,3 +134,13 @@ pub struct ProjectLogEvent {
     pub project_id: String,
     pub chunk: String,
 }
+
+/// Información sobre un proceso o contenedor externo que ocupa un puerto
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalPortOccupant {
+    pub port: u16,
+    pub pid: Option<u32>,
+    pub process_name: String,
+    pub docker_container: Option<String>,
+}

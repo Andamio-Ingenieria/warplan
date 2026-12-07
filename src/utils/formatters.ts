@@ -1,4 +1,4 @@
-import type { ProjectConfig, ProjectRuntime, ProjectStatus } from "../types";
+import type { ProjectConfig, ProjectEdge, ProjectRuntime, ProjectStatus } from "../types";
 
 const MINIMAP_PALETTE = [
   "#10b981", // esmeralda
@@ -70,6 +70,58 @@ export function findStartPortConflict(
 
     if (usesSamePort) {
       return { port: targetPort, conflictingProject: other };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Obtiene todos los IDs de proyectos conectados en el mismo grupo (componente conexo)
+ */
+export function getConnectedProjectGroup(
+  startProjectId: string,
+  edges: ProjectEdge[],
+): string[] {
+  const visited = new Set<string>([startProjectId]);
+  const queue = [startProjectId];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const edge of edges) {
+      if (edge.source === current && !visited.has(edge.target)) {
+        visited.add(edge.target);
+        queue.push(edge.target);
+      } else if (edge.target === current && !visited.has(edge.source)) {
+        visited.add(edge.source);
+        queue.push(edge.source);
+      }
+    }
+  }
+
+  return Array.from(visited);
+}
+
+/**
+ * Detecta si dos proyectos comparten el mismo puerto web o alguno de sus puertos activos
+ */
+export function findSharedPortBetweenProjects(
+  a: ProjectConfig,
+  b: ProjectConfig,
+  runtimes: Record<string, ProjectRuntime>,
+): number | null {
+  const portsA = new Set<number>();
+  if (a.webPort) portsA.add(a.webPort);
+  for (const p of runtimes[a.id]?.ports ?? []) {
+    portsA.add(p.port);
+  }
+
+  if (b.webPort && portsA.has(b.webPort)) {
+    return b.webPort;
+  }
+  for (const p of runtimes[b.id]?.ports ?? []) {
+    if (portsA.has(p.port)) {
+      return p.port;
     }
   }
 

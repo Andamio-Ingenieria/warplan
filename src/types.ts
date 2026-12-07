@@ -66,3 +66,10 @@ export interface ProjectLogEvent {
   projectId: string;
   chunk: string;
 }
+
+export interface ExternalPortOccupant {
+  port: number;
+  pid: number | null;
+  processName: string;
+  dockerContainer: string | null;
+}
