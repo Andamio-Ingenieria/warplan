@@ -1,0 +1,332 @@
+pub mod detector;
+pub mod models;
+pub mod ports;
+pub mod process;
+pub mod proxy;
+pub mod storage;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State};
+use uuid::Uuid;
+
+use crate::detector::detect_project;
+use crate::models::{
+    DetectedProjectInfo, Position, ProjectConfig, ProjectEdge, ProjectRuntime, ProjectStatus,
+    WarplanStore,
+};
+use crate::ports::{mark_port_conflicts, scan_project_ports};
+use crate::process::ProcessManager;
+use crate::proxy::{start_proxy_server, ProxyState};
+use crate::storage::{
+    add_edge, default_store_path, load_store, remove_edge, remove_project, save_store,
+    update_project_position as store_update_position, upsert_project as store_upsert_project,
+};
+
+/// Estado global compartido de Warplan en Tauri
+pub struct AppState {
+    pub store_path: PathBuf,
+    pub store: Mutex<WarplanStore>,
+    pub proxy_projects: Arc<RwLock<Vec<ProjectConfig>>>,
+    pub process_manager: ProcessManager,
+}
+
+impl AppState {
+    fn sync_proxy_projects(&self, store: &WarplanStore) {
+        let mut guard = self.proxy_projects.write().unwrap();
+        *guard = store.projects.clone();
+    }
+}
+
+/// DTO inicial enviado al frontend al abrir la aplicación
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitialWarplanState {
+    pub store: WarplanStore,
+    pub runtimes: Vec<ProjectRuntime>,
+}
+
+#[tauri::command]
+fn load_warplan_state(state: State<AppState>) -> Result<InitialWarplanState, String> {
+    let store = state.store.lock().unwrap().clone();
+    let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
+    let runtimes = state.process_manager.snapshot_runtimes(&ids);
+    Ok(InitialWarplanState { store, runtimes })
+}
+
+#[tauri::command]
+fn detect_folder(path: String) -> Result<DetectedProjectInfo, String> {
+    let dir = Path::new(&path);
+    if !dir.exists() || !dir.is_dir() {
+        return Err("La ruta seleccionada no es una carpeta válida".to_string());
+    }
+    Ok(detect_project(dir))
+}
+
+#[tauri::command]
+fn save_project(
+    state: State<AppState>,
+    mut project: ProjectConfig,
+) -> Result<WarplanStore, String> {
+    if project.id.trim().is_empty() {
+        project.id = Uuid::new_v4().to_string();
+    }
+    let slug_source = if project.slug.trim().is_empty() {
+        project.name.clone()
+    } else {
+        project.slug.clone()
+    };
+    project.slug = detector::slugify(&slug_source);
+
+    let mut store = state.store.lock().unwrap();
+    store_upsert_project(&mut store, project);
+    save_store(&state.store_path, &store)?;
+    state.sync_proxy_projects(&store);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn update_project_position(
+    state: State<AppState>,
+    project_id: String,
+    position: Position,
+) -> Result<(), String> {
+    let mut store = state.store.lock().unwrap();
+    if store_update_position(&mut store, &project_id, position) {
+        save_store(&state.store_path, &store)?;
+        state.sync_proxy_projects(&store);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_project(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+) -> Result<WarplanStore, String> {
+    let _ = state.process_manager.stop_project(&app, &project_id);
+    let mut store = state.store.lock().unwrap();
+    remove_project(&mut store, &project_id);
+    save_store(&state.store_path, &store)?;
+    state.sync_proxy_projects(&store);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn add_project_edge(
+    state: State<AppState>,
+    source: String,
+    target: String,
+) -> Result<WarplanStore, String> {
+    let mut store = state.store.lock().unwrap();
+    add_edge(
+        &mut store,
+        ProjectEdge {
+            id: format!("{source}->{target}"),
+            source,
+            target,
+            label: None,
+        },
+    );
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn delete_project_edge(state: State<AppState>, edge_id: String) -> Result<WarplanStore, String> {
+    let mut store = state.store.lock().unwrap();
+    remove_edge(&mut store, &edge_id);
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn start_project(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+) -> Result<(), String> {
+    let project = {
+        let store = state.store.lock().unwrap();
+        store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .cloned()
+            .ok_or_else(|| "Proyecto no encontrado".to_string())?
+    };
+    state.process_manager.start_project(&app, &project)
+}
+
+#[tauri::command]
+fn stop_project(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+) -> Result<(), String> {
+    state.process_manager.stop_project(&app, &project_id)
+}
+
+#[tauri::command]
+fn update_proxy_port(state: State<AppState>, proxy_port: u16) -> Result<WarplanStore, String> {
+    let mut store = state.store.lock().unwrap();
+    store.proxy_port = proxy_port;
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
+/// Inicia el radar periódico de puertos locales y Docker para proyectos activos
+fn spawn_port_monitor(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+
+            let state = app.state::<AppState>();
+            let active = state.process_manager.active_projects_info();
+            if active.is_empty() {
+                continue;
+            }
+
+            let projects_snapshot: Vec<ProjectConfig> = {
+                let guard = state.proxy_projects.read().unwrap();
+                guard.clone()
+            };
+
+            // Escaneo bloqueante en pool dedicado de Tokio para no frenar el runtime
+            let mut ports_by_project = tokio::task::spawn_blocking(move || {
+                let mut result = HashMap::new();
+                for (project_id, pid) in active {
+                    if let Some(proj) = projects_snapshot.iter().find(|p| p.id == project_id) {
+                        let scanned = scan_project_ports(proj, pid);
+                        result.insert(project_id, scanned);
+                    }
+                }
+                mark_port_conflicts(&mut result);
+                result
+            })
+            .await
+            .unwrap_or_default();
+
+            let mut updated_runtimes = Vec::new();
+            for (project_id, ports) in ports_by_project.drain() {
+                let mut runtime = state.process_manager.get_runtime(&project_id);
+                if matches!(
+                    runtime.status,
+                    ProjectStatus::Running | ProjectStatus::Starting
+                ) && runtime.ports != ports
+                {
+                    runtime.ports = ports;
+                    state.process_manager.set_runtime(runtime.clone());
+                    updated_runtimes.push(runtime);
+                }
+            }
+
+            if !updated_runtimes.is_empty() {
+                let _ = app.emit("runtimes-batch", &updated_runtimes);
+            }
+        }
+    });
+}
+
+/// Configura el ícono en la barra de menú / System Tray
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Abrir Mapa de Guerra", true, None::<&str>)?;
+    let stop_all_item =
+        MenuItem::with_id(app, "stop_all", "Detener todos los servidores", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Salir de Warplan", true, None::<&str>)?;
+
+    let menu = Menu::with_items(app, &[&show_item, &stop_all_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            "stop_all" => {
+                let state = app.state::<AppState>();
+                state.process_manager.stop_all();
+            }
+            "quit" => {
+                let state = app.state::<AppState>();
+                state.process_manager.stop_all();
+                app.exit(0);
+            }
+            _ => {}
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let store_path = default_store_path().expect("No se pudo resolver ruta de warplan.json");
+    let store = load_store(&store_path).unwrap_or_default();
+    let proxy_port = store.proxy_port;
+    let proxy_projects = Arc::new(RwLock::new(store.projects.clone()));
+    let process_manager = ProcessManager::new();
+
+    let app_state = AppState {
+        store_path,
+        store: Mutex::new(store),
+        proxy_projects: proxy_projects.clone(),
+        process_manager: process_manager.clone(),
+    };
+
+    let proxy_state = ProxyState {
+        projects: proxy_projects,
+        process_manager: process_manager.clone(),
+    };
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(app_state)
+        .invoke_handler(tauri::generate_handler![
+            load_warplan_state,
+            detect_folder,
+            save_project,
+            update_project_position,
+            delete_project,
+            add_project_edge,
+            delete_project_edge,
+            start_project,
+            stop_project,
+            update_proxy_port,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let _ = setup_tray(&handle);
+            spawn_port_monitor(handle);
+
+            tauri::async_runtime::spawn(async move {
+                start_proxy_server(proxy_port, proxy_state).await;
+            });
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("Error al construir la aplicación Warplan");
+
+    app.run(move |app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { .. } = event {
+            let state = app_handle.state::<AppState>();
+            state.process_manager.stop_all();
+        }
+    });
+}

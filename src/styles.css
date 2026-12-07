@@ -1,0 +1,40 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+@import "@xterm/xterm/css/xterm.css";
+
+/* Contención de scroll obligatoria para diálogos modales nativos */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(9, 9, 11, 0.78);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Ajustes visuales para React Flow en tema grafito oscuro */
+.react-flow__controls {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: #18181b;
+  color: #a1a1aa;
+  border-bottom: 1px solid #27272a;
+}
+
+.react-flow__controls-button:hover {
+  background: #27272a;
+  color: #f4f4f5;
+}
+
+.react-flow__minimap {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 0.5rem;
+}

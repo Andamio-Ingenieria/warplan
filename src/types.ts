@@ -1,0 +1,65 @@
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface ProjectConfig {
+  id: string;
+  name: string;
+  slug: string;
+  path: string;
+  command: string;
+  webPort: number | null;
+  stack: string[];
+  position: Position;
+}
+
+export interface ProjectEdge {
+  id: string;
+  source: string;
+  target: string;
+  label?: string | null;
+}
+
+export interface WarplanStore {
+  proxyPort: number;
+  projects: ProjectConfig[];
+  edges: ProjectEdge[];
+}
+
+export type PortSource = "local" | "docker";
+
+export interface PortInfo {
+  port: number;
+  service: string;
+  source: PortSource;
+  conflict: boolean;
+}
+
+export type ProjectStatus = "stopped" | "starting" | "running" | "error";
+
+export interface ProjectRuntime {
+  projectId: string;
+  status: ProjectStatus;
+  pid: number | null;
+  ports: PortInfo[];
+  lastError: string | null;
+}
+
+export interface InitialWarplanState {
+  store: WarplanStore;
+  runtimes: ProjectRuntime[];
+}
+
+export interface DetectedProjectInfo {
+  suggestedName: string;
+  suggestedSlug: string;
+  suggestedCommand: string;
+  stack: string[];
+  suggestedPort: number | null;
+}
+
+export interface ProjectLogEvent {
+  projectId: string;
+  chunk: string;
+}

@@ -1,0 +1,223 @@
+use std::fs;
+use std::path::Path;
+
+use crate::models::DetectedProjectInfo;
+
+/// Convierte un nombre de carpeta o proyecto en un slug válido para subdominio *.localhost
+pub fn slugify(input: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+
+    for ch in input.chars().flat_map(|c| c.to_lowercase()) {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+
+    let trimmed = slug.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "proyecto".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Inspecciona una carpeta local para inferir stack tecnológico, comando sugerido y puerto probable
+pub fn detect_project(path: &Path) -> DetectedProjectInfo {
+    let folder_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("proyecto");
+
+    let suggested_name = folder_name.to_string();
+    let suggested_slug = slugify(folder_name);
+
+    let mut stack: Vec<String> = Vec::new();
+    let mut suggested_command: Option<String> = None;
+    let mut suggested_port: Option<u16> = None;
+
+    // 1. Revisar Makefile (prioridad al patrón make server / make up)
+    let makefile_path = path.join("Makefile");
+    if makefile_path.exists() {
+        if let Ok(content) = fs::read_to_string(&makefile_path) {
+            if has_make_target(&content, "server") {
+                suggested_command = Some("make server".to_string());
+            } else if has_make_target(&content, "up") {
+                suggested_command = Some("make up".to_string());
+            } else if has_make_target(&content, "dev") {
+                suggested_command = Some("make dev".to_string());
+            }
+        }
+        push_unique(&mut stack, "Make");
+    }
+
+    // 2. Revisar Docker Compose
+    let has_compose = path.join("docker-compose.yml").exists()
+        || path.join("docker-compose.yaml").exists()
+        || path.join("compose.yml").exists()
+        || path.join("compose.yaml").exists();
+
+    if has_compose {
+        push_unique(&mut stack, "Docker");
+        if suggested_command.is_none() {
+            suggested_command = Some("docker compose up".to_string());
+        }
+    }
+
+    // 3. Revisar Ruby / Rails (Gemfile)
+    let gemfile_path = path.join("Gemfile");
+    if gemfile_path.exists() {
+        let content = fs::read_to_string(&gemfile_path).unwrap_or_default();
+        if content.contains("rails") {
+            push_unique(&mut stack, "Rails");
+            suggested_port.get_or_insert(3000);
+            if suggested_command.is_none() {
+                suggested_command = Some("bundle exec rails s".to_string());
+            }
+        } else {
+            push_unique(&mut stack, "Ruby");
+        }
+    }
+
+    // 4. Revisar Python (pyproject.toml / manage.py / requirements.txt)
+    if path.join("manage.py").exists() {
+        push_unique(&mut stack, "Django");
+        suggested_port.get_or_insert(8000);
+        if suggested_command.is_none() {
+            suggested_command = Some("python manage.py runserver".to_string());
+        }
+    } else if path.join("pyproject.toml").exists() || path.join("requirements.txt").exists() {
+        push_unique(&mut stack, "Python");
+        suggested_port.get_or_insert(8000);
+    }
+
+    // 5. Revisar Node.js / Frontend (package.json)
+    let pkg_path = path.join("package.json");
+    if pkg_path.exists() {
+        if let Ok(content) = fs::read_to_string(&pkg_path) {
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
+                let deps = collect_json_keys(&json, &["dependencies", "devDependencies"]);
+                if deps.iter().any(|d| d == "next") {
+                    push_unique(&mut stack, "Next.js");
+                    suggested_port.get_or_insert(3000);
+                } else if deps.iter().any(|d| d == "vite") {
+                    push_unique(&mut stack, "Vite");
+                    suggested_port.get_or_insert(5173);
+                } else if deps.iter().any(|d| d == "react") {
+                    push_unique(&mut stack, "React");
+                    suggested_port.get_or_insert(3000);
+                } else {
+                    push_unique(&mut stack, "Node.js");
+                    suggested_port.get_or_insert(3000);
+                }
+
+                if suggested_command.is_none() {
+                    if json.get("scripts").and_then(|s| s.get("dev")).is_some() {
+                        suggested_command = Some("npm run dev".to_string());
+                    } else if json.get("scripts").and_then(|s| s.get("start")).is_some() {
+                        suggested_command = Some("npm start".to_string());
+                    }
+                }
+            } else {
+                push_unique(&mut stack, "Node.js");
+            }
+        }
+    }
+
+    // 6. Revisar Rust (Cargo.toml)
+    if path.join("Cargo.toml").exists() {
+        push_unique(&mut stack, "Rust");
+        if suggested_command.is_none() {
+            suggested_command = Some("cargo run".to_string());
+        }
+    }
+
+    // 7. Revisar Go (go.mod)
+    if path.join("go.mod").exists() {
+        push_unique(&mut stack, "Go");
+        suggested_port.get_or_insert(8080);
+        if suggested_command.is_none() {
+            suggested_command = Some("go run .".to_string());
+        }
+    }
+
+    if stack.is_empty() {
+        stack.push("Custom".to_string());
+    }
+
+    DetectedProjectInfo {
+        suggested_name,
+        suggested_slug,
+        suggested_command: suggested_command.unwrap_or_else(|| "npm run dev".to_string()),
+        stack,
+        suggested_port,
+    }
+}
+
+fn has_make_target(makefile: &str, target: &str) -> bool {
+    let prefix = format!("{target}:");
+    makefile
+        .lines()
+        .any(|line| line.trim_start().starts_with(&prefix))
+}
+
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !list.iter().any(|existing| existing == item) {
+        list.push(item.to_string());
+    }
+}
+
+fn collect_json_keys(json: &serde_json::Value, sections: &[&str]) -> Vec<String> {
+    let mut keys = Vec::new();
+    for section in sections {
+        if let Some(obj) = json.get(*section).and_then(|v| v.as_object()) {
+            keys.extend(obj.keys().cloned());
+        }
+    }
+    keys
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn slugify_normaliza_espacios_y_mayusculas() {
+        assert_eq!(slugify("MCM Industrial_v2"), "mcm-industrial-v2");
+        assert_eq!(slugify("___"), "proyecto");
+    }
+
+    #[test]
+    fn detecta_makefile_server_y_docker_rails() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("Makefile"), "server:\n\tdocker compose up\n").unwrap();
+        fs::write(dir.path().join("docker-compose.yml"), "services:\n  app:\n").unwrap();
+        fs::write(dir.path().join("Gemfile"), "gem 'rails'\n").unwrap();
+
+        let info = detect_project(dir.path());
+        assert_eq!(info.suggested_command, "make server");
+        assert!(info.stack.contains(&"Docker".to_string()));
+        assert!(info.stack.contains(&"Rails".to_string()));
+        assert_eq!(info.suggested_port, Some(3000));
+    }
+
+    #[test]
+    fn detecta_proyecto_vite_sin_makefile() {
+        let dir = tempdir().unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{"scripts":{"dev":"vite"},"devDependencies":{"vite":"^6.0.0"}}"#,
+        )
+        .unwrap();
+
+        let info = detect_project(dir.path());
+        assert_eq!(info.suggested_command, "npm run dev");
+        assert!(info.stack.contains(&"Vite".to_string()));
+        assert_eq!(info.suggested_port, Some(5173));
+    }
+}

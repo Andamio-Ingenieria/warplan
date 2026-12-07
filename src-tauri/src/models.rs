@@ -1,0 +1,128 @@
+use serde::{Deserialize, Serialize};
+
+/// Posición de un proyecto dentro del Mapa de Guerra
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Default for Position {
+    fn default() -> Self {
+        Self { x: 100.0, y: 100.0 }
+    }
+}
+
+/// Configuración persistida de un proyecto en Warplan
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectConfig {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub path: String,
+    pub command: String,
+    pub web_port: Option<u16>,
+    pub stack: Vec<String>,
+    pub position: Position,
+}
+
+/// Conexión visual entre dos proyectos en el Mapa de Guerra (ej. Frontend -> API)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectEdge {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    pub label: Option<String>,
+}
+
+/// Estado completo persistido en warplan.json
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarplanStore {
+    pub proxy_port: u16,
+    pub projects: Vec<ProjectConfig>,
+    #[serde(default)]
+    pub edges: Vec<ProjectEdge>,
+}
+
+impl Default for WarplanStore {
+    fn default() -> Self {
+        Self {
+            proxy_port: 8080,
+            projects: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+}
+
+/// Origen de un puerto detectado
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PortSource {
+    Local,
+    Docker,
+}
+
+/// Información de un puerto abierto por un proyecto
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortInfo {
+    pub port: u16,
+    pub service: String,
+    pub source: PortSource,
+    pub conflict: bool,
+}
+
+/// Estado de ejecución en vivo de un proyecto
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectStatus {
+    Stopped,
+    Starting,
+    Running,
+    Error,
+}
+
+/// Estado en tiempo real (en memoria) de un proyecto
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRuntime {
+    pub project_id: String,
+    pub status: ProjectStatus,
+    pub pid: Option<u32>,
+    pub ports: Vec<PortInfo>,
+    pub last_error: Option<String>,
+}
+
+impl ProjectRuntime {
+    pub fn stopped(project_id: impl Into<String>) -> Self {
+        Self {
+            project_id: project_id.into(),
+            status: ProjectStatus::Stopped,
+            pid: None,
+            ports: Vec::new(),
+            last_error: None,
+        }
+    }
+}
+
+/// Resultado de la detección automática al seleccionar una carpeta
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProjectInfo {
+    pub suggested_name: String,
+    pub suggested_slug: String,
+    pub suggested_command: String,
+    pub stack: Vec<String>,
+    pub suggested_port: Option<u16>,
+}
+
+/// Evento emitido hacia el frontend con logs del PTY
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLogEvent {
+    pub project_id: String,
+    pub chunk: String,
+}
