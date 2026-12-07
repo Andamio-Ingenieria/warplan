@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildProjectUrl, countConflictingPorts, statusLabel } from "./formatters";
+import {
+  buildProjectUrl,
+  countConflictingPorts,
+  findStartPortConflict,
+  getProjectColor,
+  getProjectInitials,
+  statusLabel,
+} from "./formatters";
 
 describe("formatters", () => {
   it("construye URLs locales con o sin puerto según proxyPort", () => {
@@ -34,5 +41,47 @@ describe("formatters", () => {
     expect(statusLabel("running")).toBe("Activo");
     expect(statusLabel("stopped")).toBe("Detenido");
     expect(statusLabel("error")).toBe("Error");
+  });
+
+  it("extrae iniciales de nombres compuestos y CamelCase", () => {
+    expect(getProjectInitials("MCM Industrial")).toBe("MI");
+    expect(getProjectInitials("OutdoorIndex")).toBe("OI");
+    expect(getProjectInitials("warplan")).toBe("WA");
+  });
+
+  it("genera colores determinísticos por proyecto", () => {
+    expect(getProjectColor("proj-1")).toBe(getProjectColor("proj-1"));
+  });
+
+  it("detecta conflicto de puerto con otro proyecto activo antes de iniciar", () => {
+    const p1 = {
+      id: "1",
+      name: "OutdoorIndex",
+      slug: "oi",
+      path: "/tmp/oi",
+      command: "make server",
+      webPort: 3000,
+      stack: ["Rails"],
+      position: { x: 0, y: 0 },
+    };
+    const p2 = {
+      ...p1,
+      id: "2",
+      name: "MCM Industrial",
+      slug: "mcm",
+    };
+
+    const conflict = findStartPortConflict(p2, [p1, p2], {
+      "1": {
+        projectId: "1",
+        status: "running",
+        pid: 100,
+        ports: [{ port: 3000, service: "app", source: "docker", conflict: false }],
+        lastError: null,
+      },
+    });
+
+    expect(conflict?.port).toBe(3000);
+    expect(conflict?.conflictingProject.id).toBe("1");
   });
 });

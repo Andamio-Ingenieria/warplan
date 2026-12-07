@@ -11,11 +11,14 @@ import {
   applyNodeChanges,
   type Connection,
   type Edge,
+  type MiniMapNodeProps,
   type NodeChange,
+  type Viewport,
 } from "@xyflow/react";
-import { AlertTriangle, Plus, Radio, Shield } from "lucide-react";
+import { AlertTriangle, Map as MapIcon, Plus, Radio, Shield } from "lucide-react";
 
 import { LogsDrawer } from "./components/LogsDrawer";
+import { PortConflictModal } from "./components/PortConflictModal";
 import { ProjectModal } from "./components/ProjectModal";
 import { ProjectNode, type WarplanNode } from "./components/ProjectNode";
 import type {
@@ -25,7 +28,13 @@ import type {
   ProjectRuntime,
   WarplanStore,
 } from "./types";
-import { countConflictingPorts } from "./utils/formatters";
+import {
+  countConflictingPorts,
+  findStartPortConflict,
+  getProjectColor,
+  getProjectInitials,
+} from "./utils/formatters";
+import { resolveTerrain, TERRAIN_OPTIONS, type TerrainId } from "./utils/terrains";
 
 const nodeTypes = {
   projectNode: ProjectNode,
@@ -36,6 +45,7 @@ export function App() {
     proxyPort: 8080,
     projects: [],
     edges: [],
+    mapTerrain: "dark",
   });
   const [runtimes, setRuntimes] = useState<Record<string, ProjectRuntime>>({});
   const [logsByProject, setLogsByProject] = useState<Record<string, string>>({});
@@ -45,8 +55,14 @@ export function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const [pendingConflict, setPendingConflict] = useState<{
+    target: ProjectConfig;
+    conflicting: ProjectConfig;
+    port: number;
+  } | null>(null);
 
-  const handleStart = useCallback(async (projectId: string) => {
+  const runStartProject = useCallback(async (projectId: string) => {
     setBannerError(null);
     setSelectedLogsId(projectId);
     try {
@@ -55,6 +71,26 @@ export function App() {
       setBannerError(String(err));
     }
   }, []);
+
+  const handleStart = useCallback(
+    async (projectId: string) => {
+      const target = store.projects.find((p) => p.id === projectId);
+      if (!target) return;
+
+      const conflict = findStartPortConflict(target, store.projects, runtimes);
+      if (conflict) {
+        setPendingConflict({
+          target,
+          conflicting: conflict.conflictingProject,
+          port: conflict.port,
+        });
+        return;
+      }
+
+      await runStartProject(projectId);
+    },
+    [store.projects, runtimes, runStartProject],
+  );
 
   const handleStop = useCallback(async (projectId: string) => {
     setBannerError(null);
@@ -145,7 +181,7 @@ export function App() {
 
     void init();
 
-    return () => {
+      return () => {
       unlistenRuntime?.();
       unlistenBatch?.();
       unlistenLogs?.();
@@ -243,6 +279,23 @@ export function App() {
     setStore(nextStore);
   }
 
+  async function handleTerrainChange(terrain: TerrainId) {
+    setStore((prev) => ({ ...prev, mapTerrain: terrain }));
+    try {
+      const nextStore = await invoke<WarplanStore>("update_map_terrain", {
+        terrain,
+      });
+      setStore(nextStore);
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }
+
+  const activeTerrain = useMemo(
+    () => resolveTerrain(store.mapTerrain),
+    [store.mapTerrain],
+  );
+
   const activeCount = useMemo(
     () =>
       Object.values(runtimes).filter(
@@ -256,6 +309,52 @@ export function App() {
   const selectedProject = useMemo(
     () => store.projects.find((p) => p.id === selectedLogsId) ?? null,
     [store.projects, selectedLogsId],
+  );
+
+  const projectsById = useMemo(() => {
+    const map: Record<string, ProjectConfig> = {};
+    for (const p of store.projects) {
+      map[p.id] = p;
+    }
+    return map;
+  }, [store.projects]);
+
+  const renderMiniMapNode = useCallback(
+    ({ id, x, y, width, height, color }: MiniMapNodeProps) => {
+      const project = projectsById[id];
+      const initials = project ? getProjectInitials(project.name) : "PR";
+      const fill = color || getProjectColor(id);
+      const fontSize = Math.max(42, Math.min(width, height) * 0.42);
+
+      return (
+        <g>
+          <rect
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            rx={16}
+            fill={fill}
+            fillOpacity={0.88}
+            stroke="#09090b"
+            strokeWidth={6}
+          />
+          <text
+            x={x + width / 2}
+            y={y + height / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#09090b"
+            fontWeight="700"
+            fontSize={fontSize}
+            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+          >
+            {initials}
+          </text>
+        </g>
+      );
+    },
+    [projectsById],
   );
 
   return (
@@ -277,6 +376,25 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-3">
+          <label
+            className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300"
+            title="Terreno del mapa"
+          >
+            <MapIcon className="h-3.5 w-3.5 text-zinc-400" />
+            <select
+              aria-label="Terreno del mapa"
+              value={activeTerrain.id}
+              onChange={(e) => void handleTerrainChange(e.target.value as TerrainId)}
+              className="cursor-pointer bg-transparent text-xs text-zinc-200 focus:outline-none"
+            >
+              {TERRAIN_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id} className="bg-zinc-900 text-zinc-100">
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-mono text-xs tabular-nums">
             <Radio
               className={`h-3.5 w-3.5 ${
@@ -321,10 +439,29 @@ export function App() {
       )}
 
       {/* Canvas interactivo del Mapa de Guerra */}
-      <main className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 overflow-hidden">
+        {/* Capa de terreno navegable (sigue pan y zoom del mapa) + velo de contraste */}
+        {activeTerrain.imageUrl && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-[2400px] -top-[2400px] h-[6400px] w-[6400px] will-change-transform"
+            style={{
+              backgroundImage: `url(${activeTerrain.imageUrl})`,
+              backgroundRepeat: "repeat",
+              backgroundSize: "1280px auto",
+              transformOrigin: "2400px 2400px",
+              transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+            }}
+          />
+        )}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ${activeTerrain.overlayClass}`}
+        />
+
         {store.projects.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <div className="max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-8">
+          <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 text-center">
+            <div className="max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/85 p-8 backdrop-blur-sm">
               <Shield className="mx-auto h-10 w-10 text-emerald-400" />
               <h2 className="mt-3 text-base font-medium text-zinc-100">
                 Tu Mapa de Guerra está vacío
@@ -356,18 +493,24 @@ export function App() {
             onNodeDragStop={onNodeDragStop}
             onConnect={onConnect}
             onEdgesDelete={onEdgesDelete}
+            onInit={(instance) => setViewport(instance.getViewport())}
+            onMove={(_, nextViewport) => setViewport(nextViewport)}
             fitView
             colorMode="dark"
+            className="relative z-10"
+            style={{ backgroundColor: "transparent" }}
           >
             <Background
               variant={BackgroundVariant.Dots}
               gap={22}
               size={1.1}
-              color="#27272a"
+              color={activeTerrain.dotColor}
+              bgColor="transparent"
             />
             <Controls />
             <MiniMap
-              nodeColor="#10b981"
+              nodeColor={(node) => getProjectColor(node.id)}
+              nodeComponent={renderMiniMapNode}
               maskColor="rgba(9, 9, 11, 0.78)"
             />
           </ReactFlow>
@@ -395,6 +538,33 @@ export function App() {
         editingProject={editingProject}
         onClose={() => setModalOpen(false)}
         onSave={handleSaveProject}
+      />
+
+      {/* Modal de alerta cuando otro proyecto activo ocupa el mismo puerto */}
+      <PortConflictModal
+        isOpen={pendingConflict !== null}
+        targetProject={pendingConflict?.target ?? null}
+        conflictingProject={pendingConflict?.conflicting ?? null}
+        port={pendingConflict?.port ?? null}
+        onCancel={() => setPendingConflict(null)}
+        onStartAnyway={() => {
+          const targetId = pendingConflict?.target.id;
+          setPendingConflict(null);
+          if (targetId) {
+            void runStartProject(targetId);
+          }
+        }}
+        onStopAndStart={() => {
+          const conflict = pendingConflict;
+          setPendingConflict(null);
+          if (!conflict) return;
+          void (async () => {
+            await handleStop(conflict.conflicting.id);
+            setTimeout(() => {
+              void runStartProject(conflict.target.id);
+            }, 1200);
+          })();
+        }}
       />
     </div>
   );

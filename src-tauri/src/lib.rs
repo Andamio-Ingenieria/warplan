@@ -181,6 +181,22 @@ fn update_proxy_port(state: State<AppState>, proxy_port: u16) -> Result<WarplanS
     Ok(store.clone())
 }
 
+#[tauri::command]
+fn update_map_terrain(state: State<AppState>, terrain: String) -> Result<WarplanStore, String> {
+    let valid = matches!(
+        terrain.as_str(),
+        "dark" | "island" | "desert" | "city" | "hell"
+    );
+    if !valid {
+        return Err("Terreno no válido".to_string());
+    }
+
+    let mut store = state.store.lock().unwrap();
+    store.map_terrain = terrain;
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
 /// Inicia el radar periódico de puertos locales y Docker para proyectos activos
 fn spawn_port_monitor(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
@@ -308,6 +324,7 @@ pub fn run() {
             start_project,
             stop_project,
             update_proxy_port,
+            update_map_terrain,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -37,6 +37,11 @@ pub struct ProjectEdge {
     pub label: Option<String>,
 }
 
+/// Terreno por defecto del Mapa de Guerra
+fn default_map_terrain() -> String {
+    "dark".to_string()
+}
+
 /// Estado completo persistido en warplan.json
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +50,8 @@ pub struct WarplanStore {
     pub projects: Vec<ProjectConfig>,
     #[serde(default)]
     pub edges: Vec<ProjectEdge>,
+    #[serde(default = "default_map_terrain")]
+    pub map_terrain: String,
 }
 
 impl Default for WarplanStore {
@@ -53,6 +60,7 @@ impl Default for WarplanStore {
             proxy_port: 8080,
             projects: Vec::new(),
             edges: Vec::new(),
+            map_terrain: default_map_terrain(),
         }
     }
 }

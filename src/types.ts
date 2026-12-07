@@ -1,3 +1,5 @@
+import type { TerrainId } from "./utils/terrains";
+
 export interface Position {
   x: number;
   y: number;
@@ -25,6 +27,7 @@ export interface WarplanStore {
   proxyPort: number;
   projects: ProjectConfig[];
   edges: ProjectEdge[];
+  mapTerrain?: TerrainId;
 }
 
 export type PortSource = "local" | "docker";
