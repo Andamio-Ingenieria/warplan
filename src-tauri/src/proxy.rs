@@ -138,12 +138,11 @@ async fn handle_request(
         .unwrap_or(false)
         && req.headers().contains_key(UPGRADE);
 
-    let upstream_addr = format!("127.0.0.1:{target_port}");
-    let Ok(upstream_stream) = TcpStream::connect(&upstream_addr).await else {
+    let Some(upstream_stream) = connect_upstream(target_port).await else {
         return Ok(html_response(
             StatusCode::BAD_GATEWAY,
             "Servidor aún no responde",
-            &format!("No se pudo conectar a <code>{upstream_addr}</code>."),
+            &format!("No se pudo conectar a <code>127.0.0.1:{target_port}</code> ni a <code>[::1]:{target_port}</code>."),
         ));
     };
 
@@ -212,6 +211,16 @@ async fn handle_request(
             "El servidor local cerró la conexión inesperadamente.",
         )),
     }
+}
+
+/// Intenta conectar al servidor local primero por IPv4 (127.0.0.1) y luego por IPv6 ([::1])
+async fn connect_upstream(port: u16) -> Option<TcpStream> {
+    let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+    if let Ok(stream) = TcpStream::connect(v4).await {
+        return Some(stream);
+    }
+    let v6 = SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port));
+    TcpStream::connect(v6).await.ok()
 }
 
 fn empty_body() -> RespBody {
@@ -313,5 +322,16 @@ mod tests {
             last_error: None,
         };
         assert_eq!(resolve_target_port(&project, &runtime), Some(5173));
+    }
+
+    #[tokio::test]
+    async fn conecta_upstream_en_ipv6_cuando_no_hay_ipv4() {
+        let listener = TcpListener::bind("[::1]:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let accept_task = tokio::spawn(async move { listener.accept().await.is_ok() });
+        let stream = connect_upstream(port).await;
+        assert!(stream.is_some());
+        assert!(accept_task.await.unwrap());
     }
 }
