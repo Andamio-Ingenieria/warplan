@@ -62,7 +62,13 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Warplan ${{ github.ref_name }}"
-          releaseBody: "Instalables compilados para macOS (Universal), Linux (.deb / .AppImage) y Windows (.msi / .exe)."
+          releaseBody: |
+            Instalables compilados para macOS (Universal), Linux (`.deb` / `.AppImage` / `.rpm`) y Windows (`.msi` / `.exe`).
+
+            **Nota para macOS:** Si al abrir `Warplan.app` macOS indica que *"está dañada"* (Gatekeeper sin notarización Apple Developer), tras arrastrarla a `/Applications` ejecuta una sola vez en Terminal:
+            ```sh
+            xattr -cr /Applications/Warplan.app
+            ```
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
