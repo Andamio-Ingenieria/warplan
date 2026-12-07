@@ -128,6 +128,47 @@ export function findSharedPortBetweenProjects(
   return null;
 }
 
+export interface ActivePortEntry {
+  port: number;
+  service: string;
+  source: "local" | "docker";
+  conflict: boolean;
+  projectId: string;
+  projectName: string;
+  projectColor: string;
+}
+
+/**
+ * Consolida y ordena por puerto todos los puertos en uso de los proyectos activos
+ */
+export function collectActivePortsList(
+  projects: ProjectConfig[],
+  runtimes: Record<string, ProjectRuntime>,
+): ActivePortEntry[] {
+  const entries: ActivePortEntry[] = [];
+
+  for (const project of projects) {
+    const rt = runtimes[project.id];
+    if (!rt || (rt.status !== "running" && rt.status !== "starting")) {
+      continue;
+    }
+
+    for (const p of rt.ports) {
+      entries.push({
+        port: p.port,
+        service: p.service,
+        source: p.source,
+        conflict: p.conflict,
+        projectId: project.id,
+        projectName: project.name,
+        projectColor: getProjectColor(project.id),
+      });
+    }
+  }
+
+  return entries.sort((a, b) => a.port - b.port || a.projectName.localeCompare(b.projectName));
+}
+
 /**
  * Construye la URL local del proyecto en el formato http://<slug>.localhost[:puerto]
  */

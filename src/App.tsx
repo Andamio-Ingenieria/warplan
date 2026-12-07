@@ -17,6 +17,7 @@ import {
 } from "@xyflow/react";
 import { AlertTriangle, Map as MapIcon, Plus, Radiation, Radio, Shield } from "lucide-react";
 
+import { ActivePortsPanel } from "./components/ActivePortsPanel";
 import { DeletableEdge, type WarplanEdge } from "./components/DeletableEdge";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { PortConflictModal } from "./components/PortConflictModal";
@@ -32,6 +33,7 @@ import type {
   WarplanStore,
 } from "./types";
 import {
+  collectActivePortsList,
   countConflictingPorts,
   findSharedPortBetweenProjects,
   findStartPortConflict,
@@ -452,6 +454,11 @@ export function App() {
 
   const conflictCount = useMemo(() => countConflictingPorts(runtimes), [runtimes]);
 
+  const activePortsList = useMemo(
+    () => collectActivePortsList(store.projects, runtimes),
+    [store.projects, runtimes],
+  );
+
   const selectedProject = useMemo(
     () => store.projects.find((p) => p.id === selectedLogsId) ?? null,
     [store.projects, selectedLogsId],
@@ -688,6 +695,14 @@ export function App() {
               maskColor="rgba(9, 9, 11, 0.78)"
             />
           </ReactFlow>
+        )}
+
+        {/* Listado vertical de puertos en uso sobre el minimapa */}
+        {store.projects.length > 0 && (
+          <ActivePortsPanel
+            entries={activePortsList}
+            onSelectProject={setSelectedLogsId}
+          />
         )}
       </main>
 
