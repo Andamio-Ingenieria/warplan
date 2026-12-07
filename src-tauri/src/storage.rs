@@ -142,5 +142,6 @@ mod tests {
 
         let loaded = load_store(&file).unwrap();
         assert_eq!(loaded.map_terrain, "dark");
+        assert_eq!(loaded.theme, "dark");
     }
 }

@@ -134,17 +134,17 @@ export function ProjectModal({
       ref={dialogRef}
       aria-labelledby="project-modal-title"
       onClose={onClose}
-      className="m-auto w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-0 text-zinc-100 shadow-2xl"
+      className="m-auto w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
     >
-      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
-        <h1 id="project-modal-title" className="text-base font-medium text-zinc-100">
+      <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+        <h1 id="project-modal-title" className="text-base font-medium text-zinc-900 dark:text-zinc-100">
           {editingProject ? "Editar proyecto" : "Agregar proyecto al mapa"}
         </h1>
         <button
           type="button"
           onClick={onClose}
           aria-label="Cerrar diálogo"
-          className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          className="rounded-lg p-1 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
         >
           <X className="h-4 w-4" />
         </button>
@@ -152,7 +152,7 @@ export function ProjectModal({
 
       <form onSubmit={handleSubmit} className="space-y-4 p-5">
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-slate-300">
+          <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
             Carpeta local del proyecto
           </label>
           <div className="flex gap-2">
@@ -161,14 +161,14 @@ export function ProjectModal({
               value={path}
               onChange={(e) => setPath(e.target.value)}
               placeholder="/Users/daniel/Desktop/Personal/mi-proyecto"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <button
               type="button"
               onClick={handleBrowseFolder}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-xs font-medium text-zinc-800 hover:bg-zinc-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              <FolderSearch className="h-4 w-4 text-emerald-400" />
+              <FolderSearch className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               Explorar
             </button>
           </div>
@@ -176,7 +176,7 @@ export function ProjectModal({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
               Nombre del proyecto
             </label>
             <input
@@ -185,12 +185,12 @@ export function ProjectModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ej. MCM Industrial"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
               Subdominio (*.localhost)
             </label>
             <input
@@ -200,13 +200,13 @@ export function ProjectModal({
                 setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))
               }
               placeholder="mcm-industrial"
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm text-emerald-300 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-sm text-emerald-700 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-emerald-300"
             />
           </div>
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-slate-300">
+          <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
             Comando de arranque
           </label>
           <input
@@ -214,13 +214,13 @@ export function ProjectModal({
             value={command}
             onChange={(e) => setCommand(e.target.value)}
             placeholder="make server | docker compose up | npm run dev | rails s"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-emerald-300 focus:border-emerald-500 focus:outline-none"
+            className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-sm text-emerald-700 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-emerald-300"
           />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
               Stack tecnológico (separado por comas)
             </label>
             <input
@@ -228,12 +228,12 @@ export function ProjectModal({
               value={stackText}
               onChange={(e) => setStackText(e.target.value)}
               placeholder="Rails, Docker, PostgreSQL"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs text-zinc-800 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
               Puerto web principal (opcional)
             </label>
             <input
@@ -241,29 +241,29 @@ export function ProjectModal({
               value={webPort}
               onChange={(e) => setWebPort(e.target.value)}
               placeholder="Autodetectar (ej. 3000)"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-800 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             />
           </div>
         </div>
 
         {error && (
-          <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+          <p className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
             {error}
           </p>
         )}
 
-        <div className="flex justify-end gap-2 border-t border-slate-800 pt-4">
+        <div className="flex justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Cancelar
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           >
             {saving ? "Guardando..." : editingProject ? "Guardar cambios" : "Agregar al mapa"}
           </button>

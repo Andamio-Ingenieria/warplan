@@ -23,11 +23,14 @@ export interface ProjectEdge {
   label?: string | null;
 }
 
+export type ThemeMode = "dark" | "light";
+
 export interface WarplanStore {
   proxyPort: number;
   projects: ProjectConfig[];
   edges: ProjectEdge[];
   mapTerrain?: TerrainId;
+  theme?: ThemeMode;
 }
 
 export type PortSource = "local" | "docker";

@@ -2,49 +2,111 @@
 @import "@xyflow/react/dist/style.css";
 @import "@xterm/xterm/css/xterm.css";
 
+/* Habilita la variante dark:* controlada por la clase .dark en <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Sincroniza color-scheme nativo (scrollbars y selects) con el meta */
+:root {
+  color-scheme: light dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
 /* Contención de scroll obligatoria para diálogos modales nativos */
 dialog:modal {
   overscroll-behavior: contain;
 }
 
 dialog::backdrop {
-  background: rgba(9, 9, 11, 0.78);
+  background: rgba(9, 9, 11, 0.55);
   backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
 
-/* Ajustes visuales para React Flow en tema grafito oscuro */
-.react-flow.dark {
+.dark dialog::backdrop {
+  background: rgba(9, 9, 11, 0.78);
+}
+
+/* Ajustes visuales para React Flow en modo claro y oscuro */
+.react-flow.dark,
+.react-flow.light {
   --xy-background-color-default: transparent;
 }
 
 .react-flow__controls {
-  background: #18181b;
-  border: 1px solid #27272a;
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
   border-radius: 0.5rem;
   overflow: hidden;
 }
 
 .react-flow__controls-button {
+  background: #ffffff;
+  color: #52525b;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.react-flow__controls-button:hover {
+  background: #f4f4f5;
+  color: #18181b;
+}
+
+.react-flow__minimap {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 0.5rem;
+}
+
+.dark .react-flow__controls {
+  background: #18181b;
+  border: 1px solid #27272a;
+}
+
+.dark .react-flow__controls-button {
   background: #18181b;
   color: #a1a1aa;
   border-bottom: 1px solid #27272a;
 }
 
-.react-flow__controls-button:hover {
+.dark .react-flow__controls-button:hover {
   background: #27272a;
   color: #f4f4f5;
 }
 
-.react-flow__minimap {
+.dark .react-flow__minimap {
   background: #18181b;
   border: 1px solid #27272a;
-  border-radius: 0.5rem;
 }
 
 /* Transición de color rojo -> ámbar -> verde mientras el servidor está iniciando */
 @keyframes warplan-boot-color {
+  0% {
+    background-color: rgba(244, 63, 94, 0.34);
+    border-color: rgba(244, 63, 94, 0.85);
+    color: #be123c;
+  }
+  50% {
+    background-color: rgba(245, 158, 11, 0.34);
+    border-color: rgba(245, 158, 11, 0.85);
+    color: #b45309;
+  }
+  100% {
+    background-color: rgba(16, 185, 129, 0.36);
+    border-color: rgba(16, 185, 129, 0.9);
+    color: #047857;
+  }
+}
+
+.dark .warplan-boot-btn {
+  animation: warplan-boot-color-dark 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes warplan-boot-color-dark {
   0% {
     background-color: rgba(244, 63, 94, 0.34);
     border-color: rgba(244, 63, 94, 0.85);
@@ -109,6 +171,10 @@ dialog::backdrop {
     animation: none;
     background-color: rgba(245, 158, 11, 0.2);
     border-color: rgba(245, 158, 11, 0.5);
+    color: #b45309;
+  }
+
+  .dark .warplan-boot-btn {
     color: #fcd34d;
   }
 

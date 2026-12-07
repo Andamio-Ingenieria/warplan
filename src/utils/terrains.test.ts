@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { resolveTerrain, TERRAIN_OPTIONS } from "./terrains";
+import {
+  getTerrainThemeClasses,
+  resolveTerrain,
+  TERRAIN_OPTIONS,
+} from "./terrains";
 
 describe("terrains", () => {
   it("expone los 5 terrenos configurables con grafito por defecto", () => {
@@ -14,9 +18,12 @@ describe("terrains", () => {
     expect(resolveTerrain("inexistente").id).toBe("dark");
   });
 
-  it("resuelve correctamente cada terreno válido", () => {
+  it("resuelve correctamente cada terreno válido y sus clases por tema", () => {
     const hell = resolveTerrain("hell");
     expect(hell.id).toBe("hell");
     expect(hell.imageUrl).toBe("/terrains/hell.jpg");
+
+    expect(getTerrainThemeClasses(hell, "dark").overlayClass).toBe("bg-zinc-950/60");
+    expect(getTerrainThemeClasses(hell, "light").overlayClass).toBe("bg-zinc-100/55");
   });
 });

@@ -213,6 +213,18 @@ fn update_map_terrain(state: State<AppState>, terrain: String) -> Result<Warplan
 }
 
 #[tauri::command]
+fn update_theme(state: State<AppState>, theme: String) -> Result<WarplanStore, String> {
+    if theme != "dark" && theme != "light" {
+        return Err("Tema no válido".to_string());
+    }
+
+    let mut store = state.store.lock().unwrap();
+    store.theme = theme;
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
+#[tauri::command]
 fn check_external_port_occupant(
     state: State<AppState>,
     port: u16,
@@ -386,6 +398,7 @@ pub fn run() {
             stop_all_projects,
             update_proxy_port,
             update_map_terrain,
+            update_theme,
             check_external_port_occupant,
             kill_external_port_occupant,
         ])
