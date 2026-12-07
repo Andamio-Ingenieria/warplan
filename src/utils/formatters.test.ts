@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   buildProjectUrl,
   countConflictingPorts,
+  findSharedPortBetweenProjects,
   findStartPortConflict,
+  getConnectedProjectGroup,
   getProjectColor,
   getProjectInitials,
   statusLabel,
@@ -83,5 +85,29 @@ describe("formatters", () => {
 
     expect(conflict?.port).toBe(3000);
     expect(conflict?.conflictingProject.id).toBe("1");
+  });
+
+  it("obtiene el grupo completo de proyectos conectados por aristas", () => {
+    const group = getConnectedProjectGroup("a", [
+      { id: "a->b", source: "a", target: "b" },
+      { id: "b->c", source: "b", target: "c" },
+      { id: "x->y", source: "x", target: "y" },
+    ]);
+    expect(group.sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("detecta puerto compartido al conectar dos proyectos", () => {
+    const a = {
+      id: "a",
+      name: "Front",
+      slug: "front",
+      path: "/tmp/a",
+      command: "npm run dev",
+      webPort: 3000,
+      stack: ["React"],
+      position: { x: 0, y: 0 },
+    };
+    const b = { ...a, id: "b", name: "Back", slug: "back", webPort: 3000 };
+    expect(findSharedPortBetweenProjects(a, b, {})).toBe(3000);
   });
 });

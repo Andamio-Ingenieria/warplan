@@ -17,11 +17,11 @@ use uuid::Uuid;
 
 use crate::detector::detect_project;
 use crate::models::{
-    DetectedProjectInfo, Position, ProjectConfig, ProjectEdge, ProjectRuntime, ProjectStatus,
-    WarplanStore,
+    DetectedProjectInfo, ExternalPortOccupant, Position, ProjectConfig, ProjectEdge,
+    ProjectRuntime, ProjectStatus, WarplanStore,
 };
-use crate::ports::{mark_port_conflicts, scan_project_ports};
-use crate::process::ProcessManager;
+use crate::ports::{find_external_port_occupant, mark_port_conflicts, scan_project_ports};
+use crate::process::{kill_process_tree, ProcessManager};
 use crate::proxy::{start_proxy_server, ProxyState};
 use crate::storage::{
     add_edge, default_store_path, load_store, remove_edge, remove_project, save_store,
@@ -174,6 +174,21 @@ fn stop_project(
 }
 
 #[tauri::command]
+fn stop_all_projects(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let active_ids: Vec<String> = state
+        .process_manager
+        .active_projects_info()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+
+    for project_id in active_ids {
+        let _ = state.process_manager.stop_project(&app, &project_id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn update_proxy_port(state: State<AppState>, proxy_port: u16) -> Result<WarplanStore, String> {
     let mut store = state.store.lock().unwrap();
     store.proxy_port = proxy_port;
@@ -195,6 +210,46 @@ fn update_map_terrain(state: State<AppState>, terrain: String) -> Result<Warplan
     store.map_terrain = terrain;
     save_store(&state.store_path, &store)?;
     Ok(store.clone())
+}
+
+#[tauri::command]
+fn check_external_port_occupant(
+    state: State<AppState>,
+    port: u16,
+) -> Option<ExternalPortOccupant> {
+    let managed_pids: Vec<u32> = state
+        .process_manager
+        .active_projects_info()
+        .into_iter()
+        .filter_map(|(_, pid)| pid)
+        .collect();
+    find_external_port_occupant(port, &managed_pids)
+}
+
+#[tauri::command]
+fn kill_external_port_occupant(
+    pid: Option<u32>,
+    docker_container: Option<String>,
+) -> Result<(), String> {
+    // Si pertenece a un contenedor Docker, detenemos solo ese contenedor (no el daemon de Docker)
+    if let Some(container) = docker_container {
+        let output = std::process::Command::new("docker")
+            .args(["stop", &container])
+            .output()
+            .map_err(|e| format!("Error deteniendo contenedor {container}: {e}"))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("No se pudo detener {container}: {err}"));
+        }
+        return Ok(());
+    }
+
+    if let Some(target_pid) = pid {
+        kill_process_tree(target_pid);
+        return Ok(());
+    }
+
+    Err("No se recibió PID ni contenedor para detener".to_string())
 }
 
 /// Inicia el radar periódico de puertos locales y Docker para proyectos activos
@@ -323,8 +378,11 @@ pub fn run() {
             delete_project_edge,
             start_project,
             stop_project,
+            stop_all_projects,
             update_proxy_port,
             update_map_terrain,
+            check_external_port_occupant,
+            kill_external_port_occupant,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

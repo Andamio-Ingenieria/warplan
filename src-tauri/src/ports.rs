@@ -8,7 +8,7 @@ use netstat2::{
 use serde::Deserialize;
 use sysinfo::{Pid, System};
 
-use crate::models::{PortInfo, PortSource, ProjectConfig};
+use crate::models::{ExternalPortOccupant, PortInfo, PortSource, ProjectConfig};
 use crate::process::collect_descendants;
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +67,86 @@ pub fn mark_port_conflicts(ports_by_project: &mut HashMap<String, Vec<PortInfo>>
             item.conflict = counts.get(&item.port).copied().unwrap_or(0) > 1;
         }
     }
+}
+
+/// Busca si un puerto está ocupado en LISTEN por un proceso externo a los PIDs gestionados por Warplan
+pub fn find_external_port_occupant(
+    port: u16,
+    managed_root_pids: &[u32],
+) -> Option<ExternalPortOccupant> {
+    let mut sys = System::new_all();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+
+    let mut managed_pids: HashSet<u32> = HashSet::new();
+    for root_pid in managed_root_pids {
+        managed_pids.insert(*root_pid);
+        for child in collect_descendants(&sys, Pid::from_u32(*root_pid)) {
+            managed_pids.insert(child.as_u32());
+        }
+    }
+
+    let af_flags = AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6;
+    let proto_flags = ProtocolFlags::TCP;
+    let sockets = get_sockets_info(af_flags, proto_flags).ok()?;
+
+    let mut external_pid: Option<u32> = None;
+    for sock in sockets {
+        let ProtocolSocketInfo::Tcp(tcp) = sock.protocol_socket_info else {
+            continue;
+        };
+        if tcp.state != TcpState::Listen || tcp.local_port != port {
+            continue;
+        }
+        // Si pertenece a un proyecto gestionado por Warplan, no es externo
+        if sock.associated_pids.iter().any(|p| managed_pids.contains(p)) {
+            return None;
+        }
+        if let Some(pid) = sock.associated_pids.first().copied() {
+            external_pid = Some(pid);
+            break;
+        }
+    }
+
+    let docker_container = find_docker_container_on_port(port);
+    if external_pid.is_none() && docker_container.is_none() {
+        return None;
+    }
+
+    let process_name = external_pid
+        .and_then(|pid| sys.process(Pid::from_u32(pid)))
+        .map(|p| p.name().to_string_lossy().to_string())
+        .unwrap_or_else(|| {
+            if docker_container.is_some() {
+                "docker".to_string()
+            } else {
+                "proceso externo".to_string()
+            }
+        });
+
+    Some(ExternalPortOccupant {
+        port,
+        pid: external_pid,
+        process_name,
+        docker_container,
+    })
+}
+
+/// Consulta si algún contenedor Docker en ejecución publica el puerto indicado
+fn find_docker_container_on_port(port: u16) -> Option<String> {
+    let filter = format!("publish={port}");
+    let output = Command::new("docker")
+        .args(["ps", "--filter", &filter, "--format", "{{.Names}}"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
+        .to_string();
+    Some(name)
 }
 
 /// Inspecciona sockets TCP en estado LISTEN pertenecientes al PID raíz o sus hijos
