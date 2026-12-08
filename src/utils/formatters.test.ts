@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildProjectUrl,
   collectActivePortsList,
+  computeFocusViewportTarget,
   countConflictingPorts,
   findSharedPortBetweenProjects,
   findStartPortConflict,
@@ -146,5 +147,17 @@ describe("formatters", () => {
     });
 
     expect(list.map((e) => e.port)).toEqual([3000, 5173, 5432]);
+  });
+
+  it("calcula el centro y zoom moderado al enfocar un nodo", () => {
+    const far = computeFocusViewportTarget({ x: 100, y: 200 }, {}, 0.4);
+    expect(far).toEqual({ centerX: 260, centerY: 315, zoom: 0.9 });
+
+    const alreadyNear = computeFocusViewportTarget(
+      { x: 100, y: 200 },
+      { width: 320, height: 240 },
+      0.95,
+    );
+    expect(alreadyNear).toEqual({ centerX: 260, centerY: 320, zoom: 0.95 });
   });
 });

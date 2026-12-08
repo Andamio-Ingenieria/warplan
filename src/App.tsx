@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -13,6 +13,7 @@ import {
   type Edge,
   type MiniMapNodeProps,
   type NodeChange,
+  type ReactFlowInstance,
   type Viewport,
 } from "@xyflow/react";
 import {
@@ -46,6 +47,7 @@ import type {
 } from "./types";
 import {
   collectActivePortsList,
+  computeFocusViewportTarget,
   countConflictingPorts,
   findSharedPortBetweenProjects,
   findStartPortConflict,
@@ -90,6 +92,9 @@ export function App() {
   const [editingProxyPort, setEditingProxyPort] = useState(false);
   const [proxyPortDraft, setProxyPortDraft] = useState("8080");
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const flowInstanceRef = useRef<ReactFlowInstance<WarplanNode, WarplanEdge> | null>(null);
+  const nodesRef = useRef<WarplanNode[]>([]);
+  nodesRef.current = nodes;
   const [pendingConflict, setPendingConflict] = useState<{
     target: ProjectConfig;
     conflictMemberId: string;
@@ -578,6 +583,24 @@ export function App() {
     return map;
   }, [store.projects]);
 
+  const focusProjectNode = useCallback((projectId: string) => {
+    const instance = flowInstanceRef.current;
+    if (!instance) return;
+
+    const node = nodesRef.current.find((n) => n.id === projectId);
+    if (!node) return;
+
+    const target = computeFocusViewportTarget(
+      node.position,
+      node.measured ?? {},
+      instance.getZoom(),
+    );
+    void instance.setCenter(target.centerX, target.centerY, {
+      zoom: target.zoom,
+      duration: 450,
+    });
+  }, []);
+
   const renderMiniMapNode = useCallback(
     ({ id, x, y, width, height, color }: MiniMapNodeProps) => {
       const project = projectsById[id];
@@ -586,7 +609,14 @@ export function App() {
       const fontSize = Math.max(42, Math.min(width, height) * 0.42);
 
       return (
-        <g>
+        <g
+          onClick={(e) => {
+            e.stopPropagation();
+            focusProjectNode(id);
+          }}
+          style={{ cursor: "pointer" }}
+        >
+          <title>{project?.name ?? "Proyecto"}</title>
           <rect
             x={x}
             y={y}
@@ -613,7 +643,7 @@ export function App() {
         </g>
       );
     },
-    [projectsById],
+    [projectsById, focusProjectNode],
   );
 
   return (
@@ -860,7 +890,15 @@ export function App() {
             onNodeDragStop={onNodeDragStop}
             onConnect={onConnect}
             onEdgesDelete={onEdgesDelete}
-            onInit={(instance) => setViewport(instance.getViewport())}
+            onNodeClick={(event, node) => {
+              const targetEl = event.target as HTMLElement | null;
+              if (targetEl?.closest("button, a")) return;
+              focusProjectNode(node.id);
+            }}
+            onInit={(instance) => {
+              flowInstanceRef.current = instance;
+              setViewport(instance.getViewport());
+            }}
             onMove={(_, nextViewport) => setViewport(nextViewport)}
             fitView
             colorMode={activeTheme}
@@ -876,6 +914,8 @@ export function App() {
             />
             <Controls />
             <MiniMap
+              pannable
+              zoomable
               nodeColor={(node) => getProjectColor(node.id)}
               nodeComponent={renderMiniMapNode}
               maskColor={
@@ -891,7 +931,10 @@ export function App() {
         {store.projects.length > 0 && (
           <ActivePortsPanel
             entries={activePortsList}
-            onSelectProject={setSelectedLogsId}
+            onSelectProject={(id) => {
+              setSelectedLogsId(id);
+              focusProjectNode(id);
+            }}
           />
         )}
       </main>
