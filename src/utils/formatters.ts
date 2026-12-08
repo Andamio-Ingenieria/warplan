@@ -169,6 +169,31 @@ export function collectActivePortsList(
   return entries.sort((a, b) => a.port - b.port || a.projectName.localeCompare(b.projectName));
 }
 
+export interface FocusViewportTarget {
+  centerX: number;
+  centerY: number;
+  zoom: number;
+}
+
+/**
+ * Calcula el centro del nodo y un nivel de zoom moderado que mantenga visibles a los vecinos cercanos
+ */
+export function computeFocusViewportTarget(
+  position: { x: number; y: number },
+  dimensions: { width?: number; height?: number },
+  currentZoom: number,
+): FocusViewportTarget {
+  const width = dimensions.width ?? 320;
+  const height = dimensions.height ?? 230;
+  const zoom = currentZoom >= 0.85 && currentZoom <= 1.05 ? currentZoom : 0.9;
+
+  return {
+    centerX: position.x + width / 2,
+    centerY: position.y + height / 2,
+    zoom,
+  };
+}
+
 /**
  * Construye la URL local del proyecto en el formato http://<slug>.localhost[:puerto]
  */
