@@ -172,3 +172,9 @@ services:
    - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
 3. **Actualizaciones automáticas in-app (cuando el repositorio sea público):**
    - Tauri soporta `tauri-plugin-updater` junto con GitHub Releases y firma criptográfica (`TAURI_SIGNING_PRIVATE_KEY`) para descargar e instalar nuevas versiones automáticamente al abrir Warplan.
+
+---
+
+## Licencia
+
+[MIT](LICENSE)
