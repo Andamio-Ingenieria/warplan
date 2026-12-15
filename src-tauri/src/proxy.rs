@@ -317,6 +317,7 @@ mod tests {
             web_port: None,
             stack: vec![],
             position: Position::default(),
+            extra_terminals: Vec::new(),
         };
         let runtime = ProjectRuntime {
             project_id: "1".into(),
@@ -354,6 +355,7 @@ mod tests {
             web_port: Some(3000),
             stack: vec![],
             position: Position::default(),
+            extra_terminals: Vec::new(),
         };
         let runtime = ProjectRuntime {
             project_id: "1".into(),

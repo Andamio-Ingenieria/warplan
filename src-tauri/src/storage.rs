@@ -97,6 +97,7 @@ mod tests {
             web_port: Some(3000),
             stack: vec!["Rails".to_string()],
             position: Position { x: 10.0, y: 20.0 },
+            extra_terminals: Vec::new(),
         }
     }
 

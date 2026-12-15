@@ -4,6 +4,8 @@ pub mod ports;
 pub mod process;
 pub mod proxy;
 pub mod storage;
+pub mod terminal_assist;
+pub mod terminals;
 pub mod wsl;
 
 use std::collections::{HashMap, HashSet};
@@ -18,8 +20,9 @@ use uuid::Uuid;
 
 use crate::detector::detect_project;
 use crate::models::{
-    DetectedProjectInfo, ExternalPortOccupant, Position, ProjectConfig, ProjectEdge,
-    ProjectRuntime, ProjectStatus, WarplanStore,
+    CompletionItem, DetectedProjectInfo, ExternalPortOccupant, Position, ProjectConfig,
+    ProjectEdge, ProjectRuntime, ProjectStatus, SavedTerminalTab, TerminalSessionInfo,
+    WarplanStore,
 };
 use crate::ports::{
     find_external_port_occupant, find_next_available_port as find_next_free_port,
@@ -31,14 +34,20 @@ use crate::storage::{
     add_edge, default_store_path, load_store, remove_edge, remove_project, save_store,
     update_project_position as store_update_position, upsert_project as store_upsert_project,
 };
+use crate::terminal_assist::{
+    complete_input, default_history_path, get_merged_history, record_project_command,
+};
+use crate::terminals::TerminalManager;
 
 /// Estado global compartido de Warplan en Tauri
 pub struct AppState {
     pub store_path: PathBuf,
+    pub history_path: PathBuf,
     pub store: Mutex<WarplanStore>,
     pub proxy_projects: Arc<RwLock<Vec<ProjectConfig>>>,
     pub proxy_shutdown: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub process_manager: ProcessManager,
+    pub terminal_manager: TerminalManager,
 }
 
 impl AppState {
@@ -95,6 +104,12 @@ fn save_project(
         .map(str::to_string);
 
     let mut store = state.store.lock().unwrap();
+    // Preservar terminales extra persistidas si el formulario de edición no las envió
+    if project.extra_terminals.is_empty() {
+        if let Some(existing) = store.projects.iter().find(|p| p.id == project.id) {
+            project.extra_terminals = existing.extra_terminals.clone();
+        }
+    }
     store_upsert_project(&mut store, project);
     save_store(&state.store_path, &store)?;
     state.sync_proxy_projects(&store);
@@ -122,6 +137,7 @@ fn delete_project(
     project_id: String,
 ) -> Result<WarplanStore, String> {
     let _ = state.process_manager.stop_project(&app, &project_id);
+    state.terminal_manager.close_project_terminals(&project_id);
     let mut store = state.store.lock().unwrap();
     remove_project(&mut store, &project_id);
     save_store(&state.store_path, &store)?;
@@ -410,6 +426,230 @@ fn spawn_port_monitor(app: AppHandle) {
     });
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateTerminalResponse {
+    session: TerminalSessionInfo,
+    store: WarplanStore,
+}
+
+#[tauri::command]
+fn create_project_terminal(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    title: Option<String>,
+) -> Result<CreateTerminalResponse, String> {
+    let terminal_id = Uuid::new_v4().to_string();
+    let (project_snapshot, next_store, resolved_title) = {
+        let mut store = state.store.lock().unwrap();
+        let project = store
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| "Proyecto no encontrado".to_string())?;
+
+        let next_index = project.extra_terminals.len() + 1;
+        let resolved_title = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Shell {next_index}"));
+
+        project.extra_terminals.push(SavedTerminalTab {
+            id: terminal_id.clone(),
+            title: resolved_title.clone(),
+        });
+        let snapshot = project.clone();
+        save_store(&state.store_path, &store)?;
+        (snapshot, store.clone(), resolved_title)
+    };
+
+    let session = match state.terminal_manager.spawn_terminal(
+        &app,
+        &project_snapshot,
+        terminal_id.clone(),
+        resolved_title,
+        cols.unwrap_or(100),
+        rows.unwrap_or(24),
+    ) {
+        Ok(s) => s,
+        Err(err) => {
+            // Revertir la pestaña si falló el spawn del PTY
+            let mut store = state.store.lock().unwrap();
+            if let Some(project) = store.projects.iter_mut().find(|p| p.id == project_id) {
+                project.extra_terminals.retain(|t| t.id != terminal_id);
+                let _ = save_store(&state.store_path, &store);
+            }
+            return Err(err);
+        }
+    };
+
+    Ok(CreateTerminalResponse {
+        session,
+        store: next_store,
+    })
+}
+
+#[tauri::command]
+fn ensure_project_terminal(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+    terminal_id: String,
+    cols: Option<u16>,
+    rows: Option<u16>,
+) -> Result<TerminalSessionInfo, String> {
+    let (project_snapshot, title) = {
+        let store = state.store.lock().unwrap();
+        let project = store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| "Proyecto no encontrado".to_string())?;
+        let title = project
+            .extra_terminals
+            .iter()
+            .find(|t| t.id == terminal_id)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| "Shell".to_string());
+        (project.clone(), title)
+    };
+
+    state.terminal_manager.spawn_terminal(
+        &app,
+        &project_snapshot,
+        terminal_id,
+        title,
+        cols.unwrap_or(100),
+        rows.unwrap_or(24),
+    )
+}
+
+#[tauri::command]
+fn list_project_terminals(
+    state: State<AppState>,
+    project_id: Option<String>,
+) -> Vec<TerminalSessionInfo> {
+    state.terminal_manager.list_sessions(project_id.as_deref())
+}
+
+#[tauri::command]
+fn rename_project_terminal(
+    state: State<AppState>,
+    project_id: String,
+    terminal_id: String,
+    title: String,
+) -> Result<WarplanStore, String> {
+    let clean = title.trim();
+    if clean.is_empty() {
+        return Err("El nombre de la terminal no puede estar vacío".to_string());
+    }
+
+    let mut store = state.store.lock().unwrap();
+    let project = store
+        .projects
+        .iter_mut()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| "Proyecto no encontrado".to_string())?;
+
+    if let Some(tab) = project.extra_terminals.iter_mut().find(|t| t.id == terminal_id) {
+        tab.title = clean.to_string();
+    }
+    save_store(&state.store_path, &store)?;
+    state.terminal_manager.rename_session(&terminal_id, clean);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn write_terminal_input(
+    state: State<AppState>,
+    terminal_id: String,
+    data: String,
+) -> Result<(), String> {
+    state.terminal_manager.write_input(&terminal_id, &data)
+}
+
+#[tauri::command]
+fn resize_terminal(
+    state: State<AppState>,
+    terminal_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.terminal_manager.resize(&terminal_id, cols, rows)
+}
+
+#[tauri::command]
+fn close_project_terminal(
+    state: State<AppState>,
+    project_id: String,
+    terminal_id: String,
+) -> Result<WarplanStore, String> {
+    state.terminal_manager.close_terminal(&terminal_id);
+    let mut store = state.store.lock().unwrap();
+    if let Some(project) = store.projects.iter_mut().find(|p| p.id == project_id) {
+        project.extra_terminals.retain(|t| t.id != terminal_id);
+    }
+    save_store(&state.store_path, &store)?;
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn get_shell_history(
+    state: State<AppState>,
+    project_id: String,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Vec<String> {
+    get_merged_history(
+        &state.history_path,
+        &project_id,
+        query.as_deref(),
+        limit.unwrap_or(100),
+    )
+}
+
+#[tauri::command]
+fn record_terminal_command(
+    state: State<AppState>,
+    project_id: String,
+    command: String,
+) -> Result<(), String> {
+    record_project_command(&state.history_path, &project_id, &command)
+}
+
+#[tauri::command]
+fn complete_terminal_input(
+    state: State<AppState>,
+    project_id: String,
+    terminal_id: Option<String>,
+    input: String,
+    cursor_pos: usize,
+) -> Vec<CompletionItem> {
+    let cwd = terminal_id
+        .as_deref()
+        .and_then(|tid| state.terminal_manager.get_session_cwd(tid))
+        .or_else(|| {
+            let store = state.store.lock().unwrap();
+            store
+                .projects
+                .iter()
+                .find(|p| p.id == project_id)
+                .map(|p| p.path.clone())
+        })
+        .unwrap_or_default();
+
+    if cwd.is_empty() {
+        return Vec::new();
+    }
+
+    complete_input(&state.history_path, &project_id, &cwd, &input, cursor_pos)
+}
+
 /// Configura el ícono en la barra de menú / System Tray
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Abrir Mapa de Guerra", true, None::<&str>)?;
@@ -436,6 +676,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "quit" => {
                 let state = app.state::<AppState>();
                 state.process_manager.stop_all();
+                state.terminal_manager.close_all();
                 app.exit(0);
             }
             _ => {}
@@ -452,19 +693,23 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let store_path = default_store_path().expect("No se pudo resolver ruta de warplan.json");
+    let history_path = default_history_path(&store_path);
     let store = load_store(&store_path).unwrap_or_default();
     let proxy_port = store.proxy_port;
     let proxy_projects = Arc::new(RwLock::new(store.projects.clone()));
     let process_manager = ProcessManager::new();
+    let terminal_manager = TerminalManager::new();
 
     let (proxy_tx, proxy_rx) = tokio::sync::oneshot::channel();
 
     let app_state = AppState {
         store_path,
+        history_path,
         store: Mutex::new(store),
         proxy_projects: proxy_projects.clone(),
         proxy_shutdown: Mutex::new(Some(proxy_tx)),
         process_manager: process_manager.clone(),
+        terminal_manager: terminal_manager.clone(),
     };
 
     let proxy_state = ProxyState {
@@ -494,6 +739,16 @@ pub fn run() {
             update_theme,
             check_external_port_occupant,
             kill_external_port_occupant,
+            create_project_terminal,
+            ensure_project_terminal,
+            list_project_terminals,
+            rename_project_terminal,
+            write_terminal_input,
+            resize_terminal,
+            close_project_terminal,
+            get_shell_history,
+            record_terminal_command,
+            complete_terminal_input,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -516,6 +771,7 @@ pub fn run() {
         if let tauri::RunEvent::ExitRequested { .. } = event {
             let state = app_handle.state::<AppState>();
             state.process_manager.stop_all();
+            state.terminal_manager.close_all();
         }
     });
 }

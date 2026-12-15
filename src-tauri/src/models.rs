@@ -13,6 +13,14 @@ impl Default for Position {
     }
 }
 
+/// Pestaña de terminal extra persistida por proyecto
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedTerminalTab {
+    pub id: String,
+    pub title: String,
+}
+
 /// Configuración persistida de un proyecto en Warplan
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +35,8 @@ pub struct ProjectConfig {
     pub web_port: Option<u16>,
     pub stack: Vec<String>,
     pub position: Position,
+    #[serde(default)]
+    pub extra_terminals: Vec<SavedTerminalTab>,
 }
 
 /// Conexión visual entre dos proyectos en el Mapa de Guerra (ej. Frontend -> API)
@@ -157,4 +167,44 @@ pub struct ExternalPortOccupant {
     pub pid: Option<u32>,
     pub process_name: String,
     pub docker_container: Option<String>,
+}
+
+/// Estado en vivo de una sesión de terminal extra
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSessionInfo {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub alive: bool,
+}
+
+/// Evento emitido hacia el frontend con salida ANSI de una terminal extra
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalOutputEvent {
+    pub terminal_id: String,
+    pub project_id: String,
+    pub seq: u64,
+    pub chunk: String,
+}
+
+/// Evento emitido cuando finaliza la shell de una terminal extra
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalExitEvent {
+    pub terminal_id: String,
+    pub project_id: String,
+    pub exit_code: Option<u32>,
+}
+
+/// Sugerencia de autocompletado para el compositor de comandos
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionItem {
+    pub value: String,
+    pub label: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }

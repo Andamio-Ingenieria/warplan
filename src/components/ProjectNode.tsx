@@ -10,6 +10,7 @@ import {
   Play,
   Square,
   Terminal,
+  TerminalSquare,
   Trash2,
 } from "lucide-react";
 import type { ProjectConfig, ProjectRuntime } from "../types";
@@ -26,6 +27,7 @@ export interface ProjectNodeData extends Record<string, unknown> {
   onStop: (id: string) => void;
   onBuild: (id: string) => void;
   onOpenLogs: (id: string) => void;
+  onOpenShell: (id: string) => void;
   onEdit: (project: ProjectConfig) => void;
   onDelete: (id: string) => void;
   onOpenUrl: (url: string) => void;
@@ -60,6 +62,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
     onStop,
     onBuild,
     onOpenLogs,
+    onOpenShell,
     onEdit,
     onDelete,
     onOpenUrl,
@@ -72,6 +75,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
   const isBusy = isActive || isBuilding;
   const isError = runtime.status === "error";
   const hasBuildCommand = Boolean(project.buildCommand?.trim());
+  const extraTerminalsCount = project.extraTerminals?.length ?? 0;
   const localUrl = buildProjectUrl(project.slug, proxyPort);
   const displayPort = runtime.effectiveWebPort ?? project.webPort;
   const isAltPort =
@@ -289,6 +293,21 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
           >
             <Terminal className="h-3.5 w-3.5" />
             Logs
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenShell(project.id)}
+            title="Abrir terminal extra del proyecto"
+            className="nodrag inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+          >
+            <TerminalSquare className="h-3.5 w-3.5" />
+            <span>Shell</span>
+            {extraTerminalsCount > 0 && (
+              <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                {extraTerminalsCount}
+              </span>
+            )}
           </button>
 
           {hasBuildCommand && (

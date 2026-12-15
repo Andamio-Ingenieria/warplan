@@ -5,6 +5,11 @@ export interface Position {
   y: number;
 }
 
+export interface SavedTerminalTab {
+  id: string;
+  title: string;
+}
+
 export interface ProjectConfig {
   id: string;
   name: string;
@@ -15,6 +20,7 @@ export interface ProjectConfig {
   webPort: number | null;
   stack: string[];
   position: Position;
+  extraTerminals?: SavedTerminalTab[];
 }
 
 export interface ProjectEdge {
@@ -78,4 +84,33 @@ export interface ExternalPortOccupant {
   pid: number | null;
   processName: string;
   dockerContainer: string | null;
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  projectId: string;
+  title: string;
+  alive: boolean;
+}
+
+export interface TerminalOutputEvent {
+  terminalId: string;
+  projectId: string;
+  seq: number;
+  chunk: string;
+}
+
+export interface TerminalExitEvent {
+  terminalId: string;
+  projectId: string;
+  exitCode: number | null;
+}
+
+export type CompletionKind = "history" | "path" | "dir" | "script" | "command";
+
+export interface CompletionItem {
+  value: string;
+  label: string;
+  kind: CompletionKind;
+  detail?: string | null;
 }
