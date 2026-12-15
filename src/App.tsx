@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 
 import { ActivePortsPanel } from "./components/ActivePortsPanel";
+import { BuildConfirmModal } from "./components/BuildConfirmModal";
 import { DeletableEdge, type WarplanEdge } from "./components/DeletableEdge";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { PortConflictModal } from "./components/PortConflictModal";
@@ -85,6 +86,7 @@ export function App() {
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
+  const [pendingBuildProject, setPendingBuildProject] = useState<ProjectConfig | null>(null);
   const [damagedIds, setDamagedIds] = useState<Record<string, boolean>>({});
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -249,6 +251,32 @@ export function App() {
     }, 520);
   }, []);
 
+  const runBuildProject = useCallback(async (projectId: string) => {
+    setBannerError(null);
+    setSelectedLogsId(projectId);
+    try {
+      await invoke("build_project", { projectId });
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }, []);
+
+  const handleBuild = useCallback(
+    async (projectId: string) => {
+      const target = store.projects.find((p) => p.id === projectId);
+      if (!target || !target.buildCommand?.trim()) return;
+
+      const rt = runtimes[projectId];
+      if (rt && (rt.status === "running" || rt.status === "starting")) {
+        setPendingBuildProject(target);
+        return;
+      }
+
+      await runBuildProject(projectId);
+    },
+    [store.projects, runtimes, runBuildProject],
+  );
+
   const handleStopAll = useCallback(async () => {
     setBannerError(null);
     const activeIds = Object.values(runtimes)
@@ -374,6 +402,7 @@ export function App() {
             isDamaged: Boolean(damagedIds[project.id]),
             onStart: handleStart,
             onStop: handleStop,
+            onBuild: handleBuild,
             onOpenLogs: setSelectedLogsId,
             onEdit: handleEdit,
             onDelete: handleDelete,
@@ -390,6 +419,7 @@ export function App() {
     damagedIds,
     handleStart,
     handleStop,
+    handleBuild,
     handleEdit,
     handleDelete,
     handleOpenUrl,
@@ -1023,6 +1053,29 @@ export function App() {
         onConfirm={() => {
           setStopAllConfirmOpen(false);
           void handleStopAll();
+        }}
+      />
+
+      {/* Modal de advertencia al ejecutar build con el servidor activo */}
+      <BuildConfirmModal
+        project={pendingBuildProject}
+        onCancel={() => setPendingBuildProject(null)}
+        onConfirm={() => {
+          const target = pendingBuildProject;
+          setPendingBuildProject(null);
+          if (!target) return;
+          triggerDamage([target.id]);
+          void (async () => {
+            try {
+              await invoke("stop_project", { projectId: target.id });
+            } catch (err) {
+              setBannerError(String(err));
+              return;
+            }
+            setTimeout(() => {
+              void runBuildProject(target.id);
+            }, 1100);
+          })();
         }}
       />
     </div>

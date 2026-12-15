@@ -18,6 +18,7 @@ struct ActiveProcess {
     pid: Option<u32>,
     project_path: String,
     command: String,
+    is_build: bool,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     stopping_manually: bool,
@@ -139,6 +140,7 @@ impl ProcessManager {
                     pid,
                     project_path: project.path.clone(),
                     command: effective_command,
+                    is_build: false,
                     master: pair.master,
                     killer,
                     stopping_manually: false,
@@ -243,9 +245,159 @@ impl ProcessManager {
         Ok(())
     }
 
+    /// Ejecuta el comando de build opcional de un proyecto dentro de un PTY
+    pub fn build_project(
+        &self,
+        app: &AppHandle,
+        project: &ProjectConfig,
+    ) -> Result<(), String> {
+        let build_cmd = project
+            .build_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "El proyecto no tiene comando de build configurado".to_string())?
+            .to_string();
+
+        {
+            let procs = self.processes.lock().unwrap();
+            if procs.contains_key(&project.id) {
+                return Err("El proyecto ya tiene un proceso activo en ejecución".to_string());
+            }
+        }
+
+        let is_wsl = parse_wsl_path(&project.path).is_some();
+        let project_dir = Path::new(&project.path);
+        if !is_wsl && !project_dir.exists() {
+            return Err(format!("La carpeta del proyecto no existe: {}", project.path));
+        }
+
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 30,
+                cols: 120,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
+
+        let cmd = build_shell_command(&build_cmd, &project.path, project_dir, None);
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("No se pudo iniciar build '{}': {e}", build_cmd))?;
+
+        let pid = child.process_id();
+        let killer = child.clone_killer();
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("No se pudo leer salida del PTY: {e}"))?;
+
+        {
+            let mut procs = self.processes.lock().unwrap();
+            procs.insert(
+                project.id.clone(),
+                ActiveProcess {
+                    pid,
+                    project_path: project.path.clone(),
+                    command: build_cmd.clone(),
+                    is_build: true,
+                    master: pair.master,
+                    killer,
+                    stopping_manually: false,
+                },
+            );
+        }
+
+        let runtime = ProjectRuntime {
+            project_id: project.id.clone(),
+            status: ProjectStatus::Building,
+            pid,
+            ports: Vec::new(),
+            effective_web_port: None,
+            last_error: None,
+        };
+        self.set_runtime(runtime.clone());
+        let _ = app.emit("runtime-updated", &runtime);
+
+        let _ = app.emit(
+            "project-log",
+            ProjectLogEvent {
+                project_id: project.id.clone(),
+                chunk: format!("\r\n\x1b[36m[Warplan Build] $ {build_cmd}\x1b[0m\r\n"),
+            },
+        );
+
+        // Hilo dedicado para transmitir logs ANSI del build al frontend
+        let app_logs = app.clone();
+        let project_id_logs = project.id.clone();
+        thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let chunk = String::from_utf8_lossy(&buffer[..n]).to_string();
+                        let _ = app_logs.emit(
+                            "project-log",
+                            ProjectLogEvent {
+                                project_id: project_id_logs.clone(),
+                                chunk,
+                            },
+                        );
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // Hilo dedicado para esperar la finalización del build
+        let manager = self.clone();
+        let app_wait = app.clone();
+        let project_id_wait = project.id.clone();
+        thread::spawn(move || {
+            let exit_status = child.wait();
+            let was_manual = {
+                let mut procs = manager.processes.lock().unwrap();
+                procs
+                    .remove(&project_id_wait)
+                    .map(|p| p.stopping_manually)
+                    .unwrap_or(false)
+            };
+
+            let mut next_runtime = ProjectRuntime::stopped(project_id_wait.clone());
+            if !was_manual {
+                if let Ok(status) = exit_status {
+                    if status.success() {
+                        let _ = app_wait.emit(
+                            "project-log",
+                            ProjectLogEvent {
+                                project_id: project_id_wait.clone(),
+                                chunk: "\r\n\x1b[32m[Warplan Build] Completado correctamente\x1b[0m\r\n".to_string(),
+                            },
+                        );
+                    } else {
+                        next_runtime.status = ProjectStatus::Error;
+                        next_runtime.last_error = Some(format!(
+                            "El build finalizó con código {}",
+                            status.exit_code()
+                        ));
+                    }
+                }
+            }
+
+            manager.set_runtime(next_runtime.clone());
+            let _ = app_wait.emit("runtime-updated", &next_runtime);
+        });
+
+        Ok(())
+    }
+
     /// Detiene el servidor de un proyecto y todos sus subprocesos hijos
     pub fn stop_project(&self, app: &AppHandle, project_id: &str) -> Result<(), String> {
-        let (pid, project_path, command, mut killer, mut writer) = {
+        let (pid, project_path, command, is_build, mut killer, mut writer) = {
             let mut procs = self.processes.lock().unwrap();
             let Some(active) = procs.get_mut(project_id) else {
                 // Si ya no está activo, aseguramos estado detenido
@@ -262,6 +414,7 @@ impl ProcessManager {
                 active.pid,
                 active.project_path.clone(),
                 active.command.clone(),
+                active.is_build,
                 killer,
                 writer,
             )
@@ -288,7 +441,7 @@ impl ProcessManager {
             let _ = killer.kill();
 
             // Si el proyecto usa Docker Compose (directo o vía make server), bajamos los contenedores
-            if uses_docker_compose(&project_path, &command) {
+            if !is_build && uses_docker_compose(&project_path, &command) {
                 run_docker_compose_down(&project_path);
             }
 
@@ -302,23 +455,28 @@ impl ProcessManager {
 
     /// Detiene todos los proyectos activos al cerrar Warplan
     pub fn stop_all(&self) {
-        let active_pids: Vec<(Option<u32>, String, String)> = {
+        let active_pids: Vec<(Option<u32>, String, String, bool)> = {
             let mut procs = self.processes.lock().unwrap();
             procs
                 .values_mut()
                 .map(|p| {
                     p.stopping_manually = true;
                     let _ = p.killer.kill();
-                    (p.pid, p.project_path.clone(), p.command.clone())
+                    (
+                        p.pid,
+                        p.project_path.clone(),
+                        p.command.clone(),
+                        p.is_build,
+                    )
                 })
                 .collect()
         };
 
-        for (pid, path, cmd) in active_pids {
+        for (pid, path, cmd, is_build) in active_pids {
             if let Some(root) = pid {
                 kill_process_tree(root);
             }
-            if uses_docker_compose(&path, &cmd) {
+            if !is_build && uses_docker_compose(&path, &cmd) {
                 run_docker_compose_down(&path);
             }
         }
@@ -534,5 +692,19 @@ mod tests {
             "python manage.py runserver 0.0.0.0:8001"
         );
         assert_eq!(apply_port_override("make server", 3001), "make server");
+    }
+
+    #[test]
+    fn building_no_se_incluye_en_proyectos_activos_de_puertos() {
+        let manager = ProcessManager::new();
+        manager.set_runtime(ProjectRuntime {
+            project_id: "b1".into(),
+            status: ProjectStatus::Building,
+            pid: Some(99),
+            ports: vec![],
+            effective_web_port: None,
+            last_error: None,
+        });
+        assert!(manager.active_projects_info().is_empty());
     }
 }

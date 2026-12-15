@@ -229,6 +229,8 @@ export function statusLabel(status: ProjectStatus): string {
       return "Activo";
     case "starting":
       return "Iniciando";
+    case "building":
+      return "Compilando";
     case "error":
       return "Error";
     case "stopped":

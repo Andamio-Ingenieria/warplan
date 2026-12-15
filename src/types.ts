@@ -11,6 +11,7 @@ export interface ProjectConfig {
   slug: string;
   path: string;
   command: string;
+  buildCommand?: string | null;
   webPort: number | null;
   stack: string[];
   position: Position;
@@ -42,7 +43,7 @@ export interface PortInfo {
   conflict: boolean;
 }
 
-export type ProjectStatus = "stopped" | "starting" | "running" | "error";
+export type ProjectStatus = "stopped" | "starting" | "running" | "building" | "error";
 
 export interface ProjectRuntime {
   projectId: string;
@@ -62,6 +63,7 @@ export interface DetectedProjectInfo {
   suggestedName: string;
   suggestedSlug: string;
   suggestedCommand: string;
+  suggestedBuildCommand: string | null;
   stack: string[];
   suggestedPort: number | null;
 }

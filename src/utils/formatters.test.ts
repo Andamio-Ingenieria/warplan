@@ -43,6 +43,7 @@ describe("formatters", () => {
 
   it("traduce correctamente las etiquetas de estado", () => {
     expect(statusLabel("running")).toBe("Activo");
+    expect(statusLabel("building")).toBe("Compilando");
     expect(statusLabel("stopped")).toBe("Detenido");
     expect(statusLabel("error")).toBe("Error");
   });

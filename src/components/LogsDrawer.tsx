@@ -102,6 +102,9 @@ export function LogsDrawer({
   if (!project) return null;
 
   const isRunning = runtime?.status === "running" || runtime?.status === "starting";
+  const isBuilding = runtime?.status === "building";
+  const activeCommand =
+    isBuilding && project.buildCommand ? project.buildCommand : project.command;
 
   return (
     <section className="flex h-72 shrink-0 flex-col border-t border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
@@ -111,7 +114,7 @@ export function LogsDrawer({
             Logs · {project.name}
           </span>
           <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-            $ {project.command}
+            $ {activeCommand}
           </span>
         </div>
 

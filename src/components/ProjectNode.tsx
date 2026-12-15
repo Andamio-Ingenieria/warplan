@@ -4,6 +4,7 @@ import {
   Container,
   ExternalLink,
   Folder,
+  Hammer,
   Loader2,
   Pencil,
   Play,
@@ -23,6 +24,7 @@ export interface ProjectNodeData extends Record<string, unknown> {
   isDamaged: boolean;
   onStart: (id: string) => void;
   onStop: (id: string) => void;
+  onBuild: (id: string) => void;
   onOpenLogs: (id: string) => void;
   onEdit: (project: ProjectConfig) => void;
   onDelete: (id: string) => void;
@@ -56,6 +58,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
     isDamaged,
     onStart,
     onStop,
+    onBuild,
     onOpenLogs,
     onEdit,
     onDelete,
@@ -64,8 +67,11 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
 
   const isStarting = runtime.status === "starting";
   const isRunning = runtime.status === "running";
+  const isBuilding = runtime.status === "building";
   const isActive = isRunning || isStarting;
+  const isBusy = isActive || isBuilding;
   const isError = runtime.status === "error";
+  const hasBuildCommand = Boolean(project.buildCommand?.trim());
   const localUrl = buildProjectUrl(project.slug, proxyPort);
   const displayPort = runtime.effectiveWebPort ?? project.webPort;
   const isAltPort =
@@ -82,15 +88,17 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
       }${
         hasConflict
           ? "border-amber-500/80 dark:border-amber-500/70"
-          : isRunning
-            ? "border-emerald-600/70 dark:border-emerald-500/60"
-            : isStarting
-              ? "border-amber-500/70 dark:border-amber-500/50"
-              : isError
-                ? "border-rose-500/70 dark:border-rose-500/60"
-                : selectedForLogs
-                  ? "border-zinc-400 dark:border-zinc-500"
-                  : "border-zinc-200 dark:border-zinc-800"
+          : isBuilding
+            ? "border-sky-500/70 dark:border-sky-500/60"
+            : isRunning
+              ? "border-emerald-600/70 dark:border-emerald-500/60"
+              : isStarting
+                ? "border-amber-500/70 dark:border-amber-500/50"
+                : isError
+                  ? "border-rose-500/70 dark:border-rose-500/60"
+                  : selectedForLogs
+                    ? "border-zinc-400 dark:border-zinc-500"
+                    : "border-zinc-200 dark:border-zinc-800"
       }`}
     >
       {/* Conectores para enlazar dependencias entre servicios (ej. Web -> API) */}
@@ -112,13 +120,15 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
             <span
               title={statusLabel(runtime.status)}
               className={`h-2 w-2 shrink-0 rounded-full ${
-                isRunning
-                  ? "bg-emerald-500 dark:bg-emerald-400"
-                  : isStarting
-                    ? "bg-amber-500 dark:bg-amber-400"
-                    : isError
-                      ? "bg-rose-500"
-                      : "bg-zinc-300 dark:bg-zinc-600"
+                isBuilding
+                  ? "bg-sky-500 dark:bg-sky-400"
+                  : isRunning
+                    ? "bg-emerald-500 dark:bg-emerald-400"
+                    : isStarting
+                      ? "bg-amber-500 dark:bg-amber-400"
+                      : isError
+                        ? "bg-rose-500"
+                        : "bg-zinc-300 dark:bg-zinc-600"
               }`}
             />
             <TechIcon tech={primaryTech} className="h-4 w-4 shrink-0" />
@@ -152,19 +162,26 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
           </div>
         </div>
 
-        {/* Botón principal Iniciar / Iniciando / Detener */}
+        {/* Botón principal Iniciar / Iniciando / Compilando / Detener */}
         <button
           type="button"
-          onClick={() => (isActive ? onStop(project.id) : onStart(project.id))}
+          onClick={() => (isBusy ? onStop(project.id) : onStart(project.id))}
           className={`nodrag inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ${
-            isStarting
-              ? "warplan-boot-btn"
-              : isRunning
-                ? "bg-rose-500/12 text-rose-700 ring-1 ring-rose-500/35 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
-                : "bg-emerald-500/12 text-emerald-700 ring-1 ring-emerald-500/35 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+            isBuilding
+              ? "bg-sky-500/12 text-sky-700 ring-1 ring-sky-500/35 transition-colors hover:bg-sky-500/20 dark:text-sky-300"
+              : isStarting
+                ? "warplan-boot-btn"
+                : isRunning
+                  ? "bg-rose-500/12 text-rose-700 ring-1 ring-rose-500/35 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
+                  : "bg-emerald-500/12 text-emerald-700 ring-1 ring-emerald-500/35 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
           }`}
         >
-          {isStarting ? (
+          {isBuilding ? (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Cancelar
+            </>
+          ) : isStarting ? (
             <>
               <Loader2 className="h-3 w-3 animate-spin" />
               Iniciando
@@ -260,18 +277,33 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
 
       {/* Pie de acciones */}
       <div className="flex items-center justify-between border-t border-zinc-200/90 px-3 py-2 dark:border-zinc-800/90">
-        <button
-          type="button"
-          onClick={() => onOpenLogs(project.id)}
-          className={`nodrag inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${
-            selectedForLogs
-              ? "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/12 dark:text-emerald-300"
-              : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-          }`}
-        >
-          <Terminal className="h-3.5 w-3.5" />
-          Logs
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onOpenLogs(project.id)}
+            className={`nodrag inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors ${
+              selectedForLogs
+                ? "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/12 dark:text-emerald-300"
+                : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            }`}
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            Logs
+          </button>
+
+          {hasBuildCommand && (
+            <button
+              type="button"
+              disabled={isBuilding}
+              onClick={() => onBuild(project.id)}
+              title={`Compilar: ${project.buildCommand}`}
+              className="nodrag inline-flex items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-700 ring-1 ring-sky-500/25 transition-colors hover:bg-sky-500/20 disabled:opacity-40 dark:text-sky-300 dark:ring-sky-500/30"
+            >
+              <Hammer className="h-3.5 w-3.5" />
+              Build
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-1">
           <button

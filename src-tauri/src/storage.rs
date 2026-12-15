@@ -93,6 +93,7 @@ mod tests {
             slug: "api".to_string(),
             path: "/tmp/api".to_string(),
             command: "make server".to_string(),
+            build_command: None,
             web_port: Some(3000),
             stack: vec!["Rails".to_string()],
             position: Position { x: 10.0, y: 20.0 },
