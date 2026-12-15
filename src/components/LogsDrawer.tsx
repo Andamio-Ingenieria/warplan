@@ -1,14 +1,25 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Eraser, RotateCw, X } from "lucide-react";
-import type { ProjectConfig, ProjectRuntime, ThemeMode } from "../types";
+import { Eraser, Plus, RotateCw, Terminal, X } from "lucide-react";
+import type { ProjectConfig, ProjectRuntime, SavedTerminalTab, ThemeMode } from "../types";
+import { InteractiveTerminal } from "./InteractiveTerminal";
 
 interface LogsDrawerProps {
   project: ProjectConfig | null;
   runtime: ProjectRuntime | null;
   logsBuffer: string;
+  activeTabId: string;
+  extraTerminals: SavedTerminalTab[];
+  terminalBuffers: Record<string, string>;
+  aliveTerminals: Record<string, boolean>;
   theme: ThemeMode;
+  onSelectTab: (tabId: string) => void;
+  onCreateTerminal: (projectId: string) => void;
+  onCloseTerminal: (projectId: string, terminalId: string) => void;
+  onRenameTerminal: (projectId: string, terminalId: string, title: string) => void;
+  onEnsureTerminal: (projectId: string, terminalId: string, cols: number, rows: number) => void;
+  onClearTerminal: (terminalId: string) => void;
   onClear: (projectId: string) => void;
   onRestart: (projectId: string) => void;
   onClose: () => void;
@@ -29,13 +40,24 @@ function getTerminalTheme(theme: ThemeMode) {
 }
 
 /**
- * Panel inferior deslizable con terminal xterm.js para visualizar logs ANSI en tiempo real
+ * Panel inferior deslizable y redimensionable con pestaña de Logs (server/build)
+ * y N terminales extras interactivas por proyecto
  */
 export function LogsDrawer({
   project,
   runtime,
   logsBuffer,
+  activeTabId,
+  extraTerminals,
+  terminalBuffers,
+  aliveTerminals,
   theme,
+  onSelectTab,
+  onCreateTerminal,
+  onCloseTerminal,
+  onRenameTerminal,
+  onEnsureTerminal,
+  onClearTerminal,
   onClear,
   onRestart,
   onClose,
@@ -44,9 +66,18 @@ export function LogsDrawer({
   const termRef = useRef<XTerm | null>(null);
   const writtenLengthRef = useRef<number>(0);
 
-  // Inicializar instancia de xterm al cambiar de proyecto seleccionado
+  const [drawerHeight, setDrawerHeight] = useState(320);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const isLogsTab = activeTabId === "logs";
+  const activeShellTab = !isLogsTab
+    ? extraTerminals.find((t) => t.id === activeTabId) ?? null
+    : null;
+
+  // Inicializar instancia de xterm de solo lectura para la pestaña Logs
   useEffect(() => {
-    if (!project || !containerRef.current) return;
+    if (!project || !isLogsTab || !containerRef.current) return;
 
     const term = new XTerm({
       convertEol: true,
@@ -64,16 +95,16 @@ export function LogsDrawer({
     termRef.current = term;
     writtenLengthRef.current = 0;
 
-    const handleResize = () => fitAddon.fit();
-    window.addEventListener("resize", handleResize);
+    const resizeObserver = new ResizeObserver(() => fitAddon.fit());
+    resizeObserver.observe(containerRef.current);
 
     return () => {
-      window.removeEventListener("resize", handleResize);
+      resizeObserver.disconnect();
       term.dispose();
       termRef.current = null;
       writtenLengthRef.current = 0;
     };
-  }, [project?.id]);
+  }, [project?.id, isLogsTab]);
 
   // Actualizar colores de xterm en vivo al alternar modo claro/oscuro
   useEffect(() => {
@@ -85,7 +116,7 @@ export function LogsDrawer({
   // Escribir únicamente los chunks nuevos en xterm sin re-renderizar todo
   useEffect(() => {
     const term = termRef.current;
-    if (!term) return;
+    if (!term || !isLogsTab) return;
 
     if (logsBuffer.length < writtenLengthRef.current) {
       term.clear();
@@ -97,7 +128,7 @@ export function LogsDrawer({
       term.write(delta);
       writtenLengthRef.current = logsBuffer.length;
     }
-  }, [logsBuffer]);
+  }, [logsBuffer, isLogsTab]);
 
   if (!project) return null;
 
@@ -106,40 +137,173 @@ export function LogsDrawer({
   const activeCommand =
     isBuilding && project.buildCommand ? project.buildCommand : project.command;
 
+  function startResize(e: React.MouseEvent) {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startHeight = drawerHeight;
+    const maxHeight = Math.round(window.innerHeight * 0.75);
+
+    function onMove(ev: MouseEvent) {
+      const next = Math.min(maxHeight, Math.max(220, startHeight + (startY - ev.clientY)));
+      setDrawerHeight(next);
+    }
+
+    function onUp() {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    }
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  function commitRename(terminalId: string) {
+    if (project && renameDraft.trim()) {
+      onRenameTerminal(project.id, terminalId, renameDraft.trim());
+    }
+    setRenamingId(null);
+  }
+
   return (
-    <section className="flex h-72 shrink-0 flex-col border-t border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950">
-      <div className="flex items-center justify-between border-b border-zinc-200 bg-white/95 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-900/95">
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Logs · {project.name}
+    <section
+      style={{ height: drawerHeight }}
+      className="flex shrink-0 flex-col border-t border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950"
+    >
+      {/* Borde superior arrastrable para redimensionar altura */}
+      <div
+        onMouseDown={startResize}
+        title="Arrastra para ajustar altura"
+        className="h-1.5 w-full cursor-row-resize bg-transparent transition-colors hover:bg-emerald-500/40"
+      />
+
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-200 bg-white/95 px-3 py-1.5 dark:border-zinc-800 dark:bg-zinc-900/95">
+        {/* Barra de pestañas: Logs + N Shells */}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          <span className="mr-1 shrink-0 font-mono text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+            {project.name}
           </span>
-          <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-            $ {activeCommand}
-          </span>
+
+          <button
+            type="button"
+            onClick={() => onSelectTab("logs")}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-xs transition-colors ${
+              isLogsTab
+                ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300"
+                : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            }`}
+          >
+            Logs
+            {isLogsTab && (
+              <span className="hidden max-w-[180px] truncate text-[10px] text-zinc-500 sm:inline dark:text-zinc-400">
+                $ {activeCommand}
+              </span>
+            )}
+          </button>
+
+          {extraTerminals.map((tab) => {
+            const isActive = activeTabId === tab.id;
+            const isAlive = aliveTerminals[tab.id] ?? false;
+
+            return (
+              <div
+                key={tab.id}
+                onClick={() => onSelectTab(tab.id)}
+                onDoubleClick={() => {
+                  setRenamingId(tab.id);
+                  setRenameDraft(tab.title);
+                }}
+                className={`group inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 font-mono text-xs transition-colors ${
+                  isActive
+                    ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300"
+                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isAlive ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600"
+                  }`}
+                />
+                <Terminal className="h-3 w-3 opacity-75" />
+                {renamingId === tab.id ? (
+                  <input
+                    autoFocus
+                    type="text"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={() => commitRename(tab.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename(tab.id);
+                      if (e.key === "Escape") setRenamingId(null);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-20 rounded border border-emerald-500 bg-white px-1 text-xs text-zinc-900 outline-none dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                ) : (
+                  <span title="Doble clic para renombrar">{tab.title}</span>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Cerrar ${tab.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTerminal(project.id, tab.id);
+                  }}
+                  className="rounded p-0.5 text-zinc-400 opacity-70 hover:bg-zinc-200 hover:text-zinc-900 group-hover:opacity-100 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => onCreateTerminal(project.id)}
+            title="Abrir nueva terminal extra"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dashed border-zinc-300 px-2 py-1 text-xs text-zinc-600 transition-colors hover:border-emerald-500 hover:text-emerald-600 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-emerald-500 dark:hover:text-emerald-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onRestart(project.id)}
-            disabled={!isRunning}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            Reiniciar
-          </button>
-          <button
-            type="button"
-            onClick={() => onClear(project.id)}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <Eraser className="h-3.5 w-3.5" />
-            Limpiar
-          </button>
+        {/* Acciones contextuales */}
+        <div className="flex shrink-0 items-center gap-2">
+          {isLogsTab ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onRestart(project.id)}
+                disabled={!isRunning}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                Reiniciar
+              </button>
+              <button
+                type="button"
+                onClick={() => onClear(project.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                Limpiar
+              </button>
+            </>
+          ) : (
+            activeShellTab && (
+              <button
+                type="button"
+                onClick={() => onClearTerminal(activeShellTab.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                Limpiar
+              </button>
+            )
+          )}
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar panel de logs"
+            aria-label="Cerrar panel inferior"
             className="rounded-md p-1 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
           >
             <X className="h-4 w-4" />
@@ -147,7 +311,22 @@ export function LogsDrawer({
         </div>
       </div>
 
-      <div ref={containerRef} className="min-h-0 flex-1 p-2" />
+      {isLogsTab || !activeShellTab ? (
+        <div ref={containerRef} className="min-h-0 flex-1 p-2" />
+      ) : (
+        <InteractiveTerminal
+          key={activeShellTab.id}
+          projectId={project.id}
+          projectPath={project.path}
+          terminalId={activeShellTab.id}
+          outputBuffer={terminalBuffers[activeShellTab.id] ?? ""}
+          alive={aliveTerminals[activeShellTab.id] ?? true}
+          theme={theme}
+          onEnsureSession={(tid, cols, rows) =>
+            onEnsureTerminal(project.id, tid, cols, rows)
+          }
+        />
+      )}
     </section>
   );
 }

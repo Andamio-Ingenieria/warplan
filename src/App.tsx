@@ -43,6 +43,9 @@ import type {
   ProjectConfig,
   ProjectLogEvent,
   ProjectRuntime,
+  TerminalExitEvent,
+  TerminalOutputEvent,
+  TerminalSessionInfo,
   ThemeMode,
   WarplanStore,
 } from "./types";
@@ -81,6 +84,10 @@ export function App() {
   });
   const [runtimes, setRuntimes] = useState<Record<string, ProjectRuntime>>({});
   const [logsByProject, setLogsByProject] = useState<Record<string, string>>({});
+  const [activeTabByProject, setActiveTabByProject] = useState<Record<string, string>>({});
+  const [terminalBuffers, setTerminalBuffers] = useState<Record<string, string>>({});
+  const [aliveTerminals, setAliveTerminals] = useState<Record<string, boolean>>({});
+  const lastTerminalSeqRef = useRef<Record<string, number>>({});
   const [nodes, setNodes] = useState<WarplanNode[]>([]);
 
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
@@ -152,7 +159,7 @@ export function App() {
       }
       setPendingConflict({ ...params, suggestedPort });
     },
-    [],
+    [aliveTerminals],
   );
 
   const handleStart = useCallback(
@@ -318,6 +325,113 @@ export function App() {
     }
   }, []);
 
+  const handleCreateTerminal = useCallback(async (projectId: string) => {
+    try {
+      const res = await invoke<{ session: TerminalSessionInfo; store: WarplanStore }>(
+        "create_project_terminal",
+        { projectId, cols: 100, rows: 24, title: null },
+      );
+      setStore(res.store);
+      lastTerminalSeqRef.current[res.session.id] = 0;
+      setAliveTerminals((prev) => ({ ...prev, [res.session.id]: true }));
+      setSelectedLogsId(projectId);
+      setActiveTabByProject((prev) => ({ ...prev, [projectId]: res.session.id }));
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }, []);
+
+  const handleCloseTerminal = useCallback(
+    async (projectId: string, terminalId: string) => {
+      try {
+        const nextStore = await invoke<WarplanStore>("close_project_terminal", {
+          projectId,
+          terminalId,
+        });
+        setStore(nextStore);
+        setAliveTerminals((prev) => {
+          const copy = { ...prev };
+          delete copy[terminalId];
+          return copy;
+        });
+        setTerminalBuffers((prev) => {
+          const copy = { ...prev };
+          delete copy[terminalId];
+          return copy;
+        });
+        setActiveTabByProject((prev) => {
+          if (prev[projectId] !== terminalId) return prev;
+          const project = nextStore.projects.find((p) => p.id === projectId);
+          const fallback = project?.extraTerminals?.[0]?.id ?? "logs";
+          return { ...prev, [projectId]: fallback };
+        });
+      } catch (err) {
+        setBannerError(String(err));
+      }
+    },
+    [aliveTerminals],
+  );
+
+  const handleRenameTerminal = useCallback(
+    async (projectId: string, terminalId: string, title: string) => {
+      try {
+        const nextStore = await invoke<WarplanStore>("rename_project_terminal", {
+          projectId,
+          terminalId,
+          title,
+        });
+        setStore(nextStore);
+      } catch (err) {
+        setBannerError(String(err));
+      }
+    },
+    [aliveTerminals],
+  );
+
+  const handleEnsureTerminal = useCallback(
+    async (projectId: string, terminalId: string, cols: number, rows: number) => {
+      try {
+        const session = await invoke<TerminalSessionInfo>("ensure_project_terminal", {
+          projectId,
+          terminalId,
+          cols,
+          rows,
+        });
+        if (!aliveTerminals[session.id]) {
+          lastTerminalSeqRef.current[session.id] = 0;
+        }
+        setAliveTerminals((prev) => ({ ...prev, [session.id]: session.alive }));
+      } catch (err) {
+        setAliveTerminals((prev) => ({ ...prev, [terminalId]: false }));
+        setBannerError(String(err));
+      }
+    },
+    [aliveTerminals],
+  );
+
+  const handleOpenLogs = useCallback((projectId: string) => {
+    setSelectedLogsId(projectId);
+    setActiveTabByProject((prev) => ({ ...prev, [projectId]: "logs" }));
+  }, []);
+
+  const handleOpenShell = useCallback(
+    (projectId: string) => {
+      const project = store.projects.find((p) => p.id === projectId);
+      const saved = project?.extraTerminals ?? [];
+      if (saved.length > 0) {
+        setSelectedLogsId(projectId);
+        setActiveTabByProject((prev) => {
+          const current = prev[projectId];
+          const exists = saved.some((t) => t.id === current);
+          return { ...prev, [projectId]: exists ? current : saved[0].id };
+        });
+      } else {
+        void handleCreateTerminal(projectId);
+      }
+    },
+    [store.projects, handleCreateTerminal],
+  );
+
   const handleEdit = useCallback((project: ProjectConfig) => {
     setEditingProject(project);
     setModalOpen(true);
@@ -325,12 +439,20 @@ export function App() {
 
   // Cargar estado inicial y suscribirse a eventos en tiempo real del backend Rust
   useEffect(() => {
-    let unlistenRuntime: (() => void) | undefined;
-    let unlistenBatch: (() => void) | undefined;
-    let unlistenLogs: (() => void) | undefined;
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+
+    function registerUnlisten(fn: () => void) {
+      if (cancelled) {
+        fn();
+      } else {
+        unlisteners.push(fn);
+      }
+    }
 
     async function init() {
       const initial = await invoke<InitialWarplanState>("load_warplan_state");
+      if (cancelled) return;
       setStore(initial.store);
 
       const rtMap: Record<string, ProjectRuntime> = {};
@@ -339,41 +461,89 @@ export function App() {
       }
       setRuntimes(rtMap);
 
-      unlistenRuntime = await listen<ProjectRuntime>("runtime-updated", (event) => {
-        const rt = event.payload;
-        setRuntimes((prev) => ({ ...prev, [rt.projectId]: rt }));
-      });
-
-      unlistenBatch = await listen<ProjectRuntime[]>("runtimes-batch", (event) => {
-        setRuntimes((prev) => {
-          const next = { ...prev };
-          for (const rt of event.payload) {
-            next[rt.projectId] = rt;
+      try {
+        const activeSessions = await invoke<TerminalSessionInfo[]>("list_project_terminals", {
+          projectId: null,
+        });
+        if (!cancelled) {
+          const aliveMap: Record<string, boolean> = {};
+          for (const s of activeSessions) {
+            aliveMap[s.id] = s.alive;
           }
-          return next;
-        });
-      });
+          setAliveTerminals(aliveMap);
+        }
+      } catch {
+        // Ignorar si no hay sesiones previas
+      }
 
-      unlistenLogs = await listen<ProjectLogEvent>("project-log", (event) => {
-        const { projectId, chunk } = event.payload;
-        setLogsByProject((prev) => {
-          const existing = prev[projectId] ?? "";
-          // Limitar buffer a 120 KB por proyecto para mantener bajo consumo de RAM
-          const combined = existing + chunk;
-          return {
-            ...prev,
-            [projectId]: combined.length > 120_000 ? combined.slice(-100_000) : combined,
-          };
-        });
-      });
+      registerUnlisten(
+        await listen<ProjectRuntime>("runtime-updated", (event) => {
+          const rt = event.payload;
+          setRuntimes((prev) => ({ ...prev, [rt.projectId]: rt }));
+        }),
+      );
+
+      registerUnlisten(
+        await listen<ProjectRuntime[]>("runtimes-batch", (event) => {
+          setRuntimes((prev) => {
+            const next = { ...prev };
+            for (const rt of event.payload) {
+              next[rt.projectId] = rt;
+            }
+            return next;
+          });
+        }),
+      );
+
+      registerUnlisten(
+        await listen<ProjectLogEvent>("project-log", (event) => {
+          const { projectId, chunk } = event.payload;
+          setLogsByProject((prev) => {
+            const existing = prev[projectId] ?? "";
+            // Limitar buffer a 120 KB por proyecto para mantener bajo consumo de RAM
+            const combined = existing + chunk;
+            return {
+              ...prev,
+              [projectId]: combined.length > 120_000 ? combined.slice(-100_000) : combined,
+            };
+          });
+        }),
+      );
+
+      registerUnlisten(
+        await listen<TerminalOutputEvent>("terminal-output", (event) => {
+          const { terminalId, seq, chunk } = event.payload;
+          const prevSeq = lastTerminalSeqRef.current[terminalId] ?? 0;
+          if (seq <= prevSeq) return;
+          lastTerminalSeqRef.current[terminalId] = seq;
+
+          setTerminalBuffers((prev) => {
+            const existing = prev[terminalId] ?? "";
+            const combined = existing + chunk;
+            return {
+              ...prev,
+              [terminalId]: combined.length > 200_000 ? combined.slice(-160_000) : combined,
+            };
+          });
+        }),
+      );
+
+      registerUnlisten(
+        await listen<TerminalExitEvent>("terminal-exit", (event) => {
+          const { terminalId } = event.payload;
+          lastTerminalSeqRef.current[terminalId] = 0;
+          setAliveTerminals((prev) => ({ ...prev, [terminalId]: false }));
+        }),
+      );
     }
 
     void init();
 
-      return () => {
-      unlistenRuntime?.();
-      unlistenBatch?.();
-      unlistenLogs?.();
+    return () => {
+      cancelled = true;
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
     };
   }, []);
 
@@ -403,7 +573,8 @@ export function App() {
             onStart: handleStart,
             onStop: handleStop,
             onBuild: handleBuild,
-            onOpenLogs: setSelectedLogsId,
+            onOpenLogs: handleOpenLogs,
+            onOpenShell: handleOpenShell,
             onEdit: handleEdit,
             onDelete: handleDelete,
             onOpenUrl: handleOpenUrl,
@@ -420,6 +591,8 @@ export function App() {
     handleStart,
     handleStop,
     handleBuild,
+    handleOpenLogs,
+    handleOpenShell,
     handleEdit,
     handleDelete,
     handleOpenUrl,
@@ -969,12 +1142,30 @@ export function App() {
         )}
       </main>
 
-      {/* Panel de logs xterm.js */}
+      {/* Panel de logs y terminales extras xterm.js */}
       <LogsDrawer
         project={selectedProject}
         runtime={selectedProject ? runtimes[selectedProject.id] ?? null : null}
         logsBuffer={selectedProject ? logsByProject[selectedProject.id] ?? "" : ""}
+        activeTabId={selectedProject ? activeTabByProject[selectedProject.id] ?? "logs" : "logs"}
+        extraTerminals={selectedProject?.extraTerminals ?? []}
+        terminalBuffers={terminalBuffers}
+        aliveTerminals={aliveTerminals}
         theme={activeTheme}
+        onSelectTab={(tabId) => {
+          if (!selectedProject) return;
+          setActiveTabByProject((prev) => ({ ...prev, [selectedProject.id]: tabId }));
+        }}
+        onCreateTerminal={(pid) => void handleCreateTerminal(pid)}
+        onCloseTerminal={(pid, tid) => void handleCloseTerminal(pid, tid)}
+        onRenameTerminal={(pid, tid, title) => void handleRenameTerminal(pid, tid, title)}
+        onEnsureTerminal={(pid, tid, cols, rows) => void handleEnsureTerminal(pid, tid, cols, rows)}
+        onClearTerminal={(tid) =>
+          setTerminalBuffers((prev) => ({
+            ...prev,
+            [tid]: "",
+          }))
+        }
         onClear={(id) =>
           setLogsByProject((prev) => ({
             ...prev,
