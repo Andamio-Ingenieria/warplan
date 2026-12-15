@@ -39,6 +39,7 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
 
     let mut stack: Vec<String> = Vec::new();
     let mut suggested_command: Option<String> = None;
+    let mut suggested_build_command: Option<String> = None;
     let mut suggested_port: Option<u16> = None;
 
     // 1. Revisar Makefile (prioridad al patrón make server / make up)
@@ -52,20 +53,37 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
             } else if has_make_target(&content, "dev") {
                 suggested_command = Some("make dev".to_string());
             }
+
+            if has_make_target(&content, "build") {
+                suggested_build_command = Some("make build".to_string());
+            }
         }
         push_unique(&mut stack, "Make");
     }
 
     // 2. Revisar Docker Compose
-    let has_compose = path.join("docker-compose.yml").exists()
-        || path.join("docker-compose.yaml").exists()
-        || path.join("compose.yml").exists()
-        || path.join("compose.yaml").exists();
+    let compose_files = [
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.yml",
+        "compose.yaml",
+    ];
+    let compose_path = compose_files
+        .iter()
+        .map(|name| path.join(name))
+        .find(|p| p.exists());
 
-    if has_compose {
+    if let Some(compose_file) = compose_path {
         push_unique(&mut stack, "Docker");
         if suggested_command.is_none() {
             suggested_command = Some("docker compose up".to_string());
+        }
+        if suggested_build_command.is_none() {
+            if let Ok(content) = fs::read_to_string(compose_file) {
+                if has_compose_build(&content) {
+                    suggested_build_command = Some("docker compose build".to_string());
+                }
+            }
         }
     }
 
@@ -123,6 +141,12 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
                         suggested_command = Some("npm start".to_string());
                     }
                 }
+
+                if suggested_build_command.is_none()
+                    && json.get("scripts").and_then(|s| s.get("build")).is_some()
+                {
+                    suggested_build_command = Some(detect_node_build_command(path));
+                }
             } else {
                 push_unique(&mut stack, "Node.js");
             }
@@ -135,6 +159,9 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
         if suggested_command.is_none() {
             suggested_command = Some("cargo run".to_string());
         }
+        if suggested_build_command.is_none() {
+            suggested_build_command = Some("cargo build".to_string());
+        }
     }
 
     // 7. Revisar Go (go.mod)
@@ -143,6 +170,9 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
         suggested_port.get_or_insert(8080);
         if suggested_command.is_none() {
             suggested_command = Some("go run .".to_string());
+        }
+        if suggested_build_command.is_none() {
+            suggested_build_command = Some("go build ./...".to_string());
         }
     }
 
@@ -160,6 +190,7 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
         suggested_name,
         suggested_slug,
         suggested_command: suggested_command.unwrap_or_else(|| "npm run dev".to_string()),
+        suggested_build_command,
         stack,
         suggested_port,
     }
@@ -170,6 +201,25 @@ fn has_make_target(makefile: &str, target: &str) -> bool {
     makefile
         .lines()
         .any(|line| line.trim_start().starts_with(&prefix))
+}
+
+fn has_compose_build(compose: &str) -> bool {
+    compose.lines().any(|line| {
+        let trimmed = line.trim_start();
+        !trimmed.starts_with('#') && trimmed.starts_with("build:")
+    })
+}
+
+fn detect_node_build_command(path: &Path) -> String {
+    if path.join("pnpm-lock.yaml").exists() {
+        "pnpm run build".to_string()
+    } else if path.join("yarn.lock").exists() {
+        "yarn build".to_string()
+    } else if path.join("bun.lockb").exists() || path.join("bun.lock").exists() {
+        "bun run build".to_string()
+    } else {
+        "npm run build".to_string()
+    }
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {
@@ -224,7 +274,64 @@ mod tests {
 
         let info = detect_project(dir.path());
         assert_eq!(info.suggested_command, "npm run dev");
+        assert_eq!(info.suggested_build_command, None);
         assert!(info.stack.contains(&"Vite".to_string()));
         assert_eq!(info.suggested_port, Some(5173));
+    }
+
+    #[test]
+    fn detecta_build_cuando_aplica_y_none_cuando_no() {
+        // Caso 1: Makefile con target build
+        let dir_make = tempdir().unwrap();
+        fs::write(
+            dir_make.path().join("Makefile"),
+            "server:\n\tgo run .\nbuild:\n\tgo build .\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detect_project(dir_make.path()).suggested_build_command.as_deref(),
+            Some("make build")
+        );
+
+        // Caso 2: Docker Compose solo con image (sin build:) -> None
+        let dir_img = tempdir().unwrap();
+        fs::write(
+            dir_img.path().join("docker-compose.yml"),
+            "services:\n  db:\n    image: postgres:16\n",
+        )
+        .unwrap();
+        assert_eq!(detect_project(dir_img.path()).suggested_build_command, None);
+
+        // Caso 3: Docker Compose con build: -> docker compose build
+        let dir_compose_build = tempdir().unwrap();
+        fs::write(
+            dir_compose_build.path().join("compose.yml"),
+            "services:\n  app:\n    build: .\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detect_project(dir_compose_build.path())
+                .suggested_build_command
+                .as_deref(),
+            Some("docker compose build")
+        );
+
+        // Caso 4: package.json con script build y pnpm-lock.yaml
+        let dir_node = tempdir().unwrap();
+        fs::write(
+            dir_node.path().join("package.json"),
+            r#"{"scripts":{"dev":"vite","build":"vite build"}}"#,
+        )
+        .unwrap();
+        fs::write(dir_node.path().join("pnpm-lock.yaml"), "").unwrap();
+        assert_eq!(
+            detect_project(dir_node.path()).suggested_build_command.as_deref(),
+            Some("pnpm run build")
+        );
+
+        // Caso 5: Rails sin Makefile ni compose -> None
+        let dir_rails = tempdir().unwrap();
+        fs::write(dir_rails.path().join("Gemfile"), "gem 'rails'\n").unwrap();
+        assert_eq!(detect_project(dir_rails.path()).suggested_build_command, None);
     }
 }

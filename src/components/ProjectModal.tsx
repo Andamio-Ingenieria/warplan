@@ -26,6 +26,7 @@ export function ProjectModal({
   const [slug, setSlug] = useState("");
   const [path, setPath] = useState("");
   const [command, setCommand] = useState("make server");
+  const [buildCommand, setBuildCommand] = useState("");
   const [webPort, setWebPort] = useState("");
   const [stackText, setStackText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -41,6 +42,7 @@ export function ProjectModal({
         setSlug(editingProject.slug);
         setPath(editingProject.path);
         setCommand(editingProject.command);
+        setBuildCommand(editingProject.buildCommand ?? "");
         setWebPort(editingProject.webPort ? String(editingProject.webPort) : "");
         setStackText(editingProject.stack.join(", "));
       } else {
@@ -48,6 +50,7 @@ export function ProjectModal({
         setSlug("");
         setPath("");
         setCommand("make server");
+        setBuildCommand("");
         setWebPort("");
         setStackText("");
       }
@@ -78,6 +81,7 @@ export function ProjectModal({
       if (!name.trim()) setName(detected.suggestedName);
       if (!slug.trim()) setSlug(detected.suggestedSlug);
       setCommand(detected.suggestedCommand);
+      setBuildCommand(detected.suggestedBuildCommand ?? "");
       setStackText(detected.stack.join(", "));
       if (detected.suggestedPort) {
         setWebPort(String(detected.suggestedPort));
@@ -114,6 +118,7 @@ export function ProjectModal({
         slug: slug.trim(),
         path: path.trim(),
         command: command.trim(),
+        buildCommand: buildCommand.trim() || null,
         webPort: parsedPort,
         stack: stack.length > 0 ? stack : ["Custom"],
         position: editingProject?.position ?? {
@@ -215,6 +220,19 @@ export function ProjectModal({
             onChange={(e) => setCommand(e.target.value)}
             placeholder="make server | docker compose up | npm run dev | rails s"
             className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-sm text-emerald-700 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-emerald-300"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-slate-300">
+            Comando de build (opcional)
+          </label>
+          <input
+            type="text"
+            value={buildCommand}
+            onChange={(e) => setBuildCommand(e.target.value)}
+            placeholder="make build | docker compose build | npm run build"
+            className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-sm text-sky-700 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-sky-300"
           />
         </div>
 

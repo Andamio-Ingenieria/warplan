@@ -87,6 +87,12 @@ fn save_project(
         project.slug.clone()
     };
     project.slug = detector::slugify(&slug_source);
+    project.build_command = project
+        .build_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let mut store = state.store.lock().unwrap();
     store_upsert_project(&mut store, project);
@@ -170,6 +176,24 @@ fn start_project(
     state
         .process_manager
         .start_project(&app, &project, port_override)
+}
+
+#[tauri::command]
+fn build_project(
+    app: AppHandle,
+    state: State<AppState>,
+    project_id: String,
+) -> Result<(), String> {
+    let project = {
+        let store = state.store.lock().unwrap();
+        store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .cloned()
+            .ok_or_else(|| "Proyecto no encontrado".to_string())?
+    };
+    state.process_manager.build_project(&app, &project)
 }
 
 #[tauri::command]
@@ -461,6 +485,7 @@ pub fn run() {
             add_project_edge,
             delete_project_edge,
             start_project,
+            build_project,
             find_next_available_port,
             stop_project,
             stop_all_projects,

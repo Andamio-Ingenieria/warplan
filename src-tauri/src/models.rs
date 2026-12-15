@@ -22,6 +22,8 @@ pub struct ProjectConfig {
     pub slug: String,
     pub path: String,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_command: Option<String>,
     pub web_port: Option<u16>,
     pub stack: Vec<String>,
     pub position: Position,
@@ -98,6 +100,7 @@ pub enum ProjectStatus {
     Stopped,
     Starting,
     Running,
+    Building,
     Error,
 }
 
@@ -133,6 +136,7 @@ pub struct DetectedProjectInfo {
     pub suggested_name: String,
     pub suggested_slug: String,
     pub suggested_command: String,
+    pub suggested_build_command: Option<String>,
     pub stack: Vec<String>,
     pub suggested_port: Option<u16>,
 }
