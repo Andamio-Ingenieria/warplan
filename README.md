@@ -24,6 +24,11 @@
   - Inicia o detiene cualquier servidor (`make server`, `docker compose up`, `npm run dev`, `rails s`, etc.) con pseudo-terminal real y logs ANSI en tiempo real.
   - **Control en conjunto:** Conecta proyectos entre sí (por ejemplo, Frontend ↔ API) para iniciarlos o detenerlos en grupo; elimina cualquier conexión con un clic en el botón `×`.
   - **Apagar todo:** Botón nuclear en la barra superior con diálogo de confirmación para detener todos los servidores activos y sus contenedores.
+- **Terminales extras interactivas por proyecto:**
+  - Abre `n` pestañas `Shell` persistentes por proyecto (independientes del servidor y build) desde la tarjeta o el panel inferior redimensionable, con renombrado por doble clic.
+  - **Editor de comandos multilínea (estilo Warp):** Permite editar libremente con mouse/teclado y pegar bloques multilínea antes de enviar (`Enter` envía, `Shift+Enter` inserta salto de línea), además de `Ctrl+C` (`^C`) para interrumpir procesos.
+  - **Historial y autocompletado:** Combina el historial de la shell del sistema (`.zsh_history`, `.bash_history`, PowerShell) con historial propio por proyecto (`↑/↓` y búsqueda incremental `Ctrl+R`), ghost text inline y autocompletado con `Tab` para rutas en el `cwd` activo, scripts de `package.json`/`Makefile` y binarios en `$PATH`.
+  - **Modo Directo (Raw PTY):** Alterna automáticamente al detectar aplicaciones de pantalla completa (`vim`, `htop`, `less`) o de forma manual desde el editor.
 - **Radar de puertos y protección contra conflictos:**
   - Detecta puertos ocupados en tiempo real tanto por procesos locales (`sysinfo` + `netstat2`) como por Docker (`docker compose ps --format json`).
   - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo o **levantar en el siguiente puerto libre** (ej. `:3000` → `:3001`) antes de arrancar.
@@ -50,12 +55,15 @@ Warplan/
 │   │   ├── ProjectNode.tsx     # Tarjeta táctica de proyecto
 │   │   ├── TechIcon.tsx        # Íconos vectoriales por stack tecnológico
 │   │   ├── DeletableEdge.tsx   # Conexión entre proyectos con botón de borrado directo
-│   │   ├── LogsDrawer.tsx      # Terminal en vivo con xterm.js
+│   │   ├── LogsDrawer.tsx      # Panel inferior con Logs y pestañas Shell persistentes
+│   │   ├── InteractiveTerminal.tsx # Terminal xterm.js interactiva con soporte Raw PTY
+│   │   ├── CommandComposer.tsx # Editor multilínea con historial y autocompletado
 │   │   ├── ProjectModal.tsx    # Modal nativo para crear/editar y autodetectar carpetas
 │   │   ├── PortConflictModal.tsx # Alerta de puerto ocupado (interno o externo)
 │   │   └── StopAllModal.tsx    # Confirmación antes de apagar todos los servidores
 │   └── utils/
 │       ├── formatters.ts       # URLs, iniciales, colores, grafos y detección de conflictos
+│       ├── terminalComposer.ts # Helpers de envío multilínea, ghost text y completado
 │       └── terrains.ts         # Catálogo de terrenos configurables
 └── src-tauri/                  # Backend nativo en Rust (Tauri v2)
     ├── Cargo.toml
@@ -67,8 +75,11 @@ Warplan/
         ├── storage.rs          # Persistencia local en warplan.json
         ├── detector.rs         # Detección automática de stack y comando sugerido (prioriza make server)
         ├── process.rs          # Motor PTY multiplataforma, sonda Starting->Running y árbol de PIDs
+        ├── terminals.rs        # Gestor de N sesiones PTY interactivas por proyecto
+        ├── terminal_assist.rs  # Historial (SO + proyecto) y motor de autocompletado
         ├── ports.rs            # Radar de puertos locales, Docker Compose y ocupantes externos
-        └── proxy.rs            # Reverse proxy HTTP/WebSocket para *.localhost (IPv4 + IPv6)
+        ├── proxy.rs            # Reverse proxy HTTP/WebSocket para *.localhost (IPv4 + IPv6)
+        └── wsl.rs              # Soporte de rutas UNC y ejecución dentro de WSL
 ```
 
 ---
