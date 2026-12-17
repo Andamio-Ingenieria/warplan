@@ -213,6 +213,52 @@ fn build_project(
     state.process_manager.build_project(&app, &project)
 }
 
+/// Abre el proyecto en VS Code. Solo existe en el build de Windows (`#[cfg(windows)]`):
+/// rutas WSL van por `wsl.exe` (VS Code Remote - WSL), el resto por `code.cmd`.
+#[tauri::command]
+fn open_in_vscode(state: State<AppState>, project_id: String) -> Result<(), String> {
+    let path = {
+        let store = state.store.lock().unwrap();
+        store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.path.clone())
+            .ok_or_else(|| "Proyecto no encontrado".to_string())?
+    };
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let mut cmd = match crate::wsl::parse_wsl_path(&path) {
+            // la ruta va como argumento de --cd, nunca dentro del string de bash
+            Some(wsl) => {
+                let mut c = std::process::Command::new("wsl.exe");
+                c.args(["-d", &wsl.distro, "--cd", &wsl.linux_path, "bash", "-lc", "code ."]);
+                c
+            }
+            // Rust escapa los argumentos de .cmd de forma segura (o falla, nunca inyecta)
+            None => {
+                let mut c = std::process::Command::new("code.cmd");
+                c.arg(&path);
+                c
+            }
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo abrir VS Code: {e}"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Abrir en VS Code solo está disponible en Windows".to_string())
+    }
+}
+
 #[tauri::command]
 fn find_next_available_port(state: State<AppState>, base_port: u16) -> Option<u16> {
     let store = state.store.lock().unwrap();
@@ -777,6 +823,7 @@ pub fn run() {
             delete_project_edge,
             start_project,
             build_project,
+            open_in_vscode,
             find_next_available_port,
             stop_project,
             stop_all_projects,

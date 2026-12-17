@@ -1,6 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
   AlertTriangle,
+  Code2,
   Container,
   ExternalLink,
   Folder,
@@ -31,7 +32,11 @@ export interface ProjectNodeData extends Record<string, unknown> {
   onEdit: (project: ProjectConfig) => void;
   onDelete: (id: string) => void;
   onOpenUrl: (url: string) => void;
+  onOpenInVscode: (id: string) => void;
 }
+
+// ponytail: el backend solo implementa open_in_vscode en Windows; WebView2 reporta "Windows" en el UA
+const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
 export type WarplanNode = Node<ProjectNodeData, "projectNode">;
 
@@ -66,6 +71,7 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
     onEdit,
     onDelete,
     onOpenUrl,
+    onOpenInVscode,
   } = data;
 
   const isStarting = runtime.status === "starting";
@@ -325,6 +331,16 @@ export function ProjectNode({ data }: NodeProps<WarplanNode>) {
         </div>
 
         <div className="flex items-center gap-1">
+          {IS_WINDOWS && (
+            <button
+              type="button"
+              onClick={() => onOpenInVscode(project.id)}
+              title="Abrir en VS Code"
+              className="nodrag rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onEdit(project)}

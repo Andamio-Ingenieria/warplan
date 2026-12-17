@@ -336,6 +336,14 @@ export function App() {
     }
   }, []);
 
+  const handleOpenInVscode = useCallback(async (projectId: string) => {
+    try {
+      await invoke("open_in_vscode", { projectId });
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  }, []);
+
   const handleCreateTerminal = useCallback(async (projectId: string) => {
     try {
       const res = await invoke<{ session: TerminalSessionInfo; store: WarplanStore }>(
@@ -621,6 +629,7 @@ export function App() {
             onEdit: handleEdit,
             onDelete: handleDelete,
             onOpenUrl: handleOpenUrl,
+            onOpenInVscode: handleOpenInVscode,
           },
         };
       });
@@ -639,6 +648,7 @@ export function App() {
     handleEdit,
     handleDelete,
     handleOpenUrl,
+    handleOpenInVscode,
   ]);
 
   const handleDeleteEdge = useCallback(async (edgeId: string) => {
