@@ -40,6 +40,7 @@ import { StopAllModal } from "./components/StopAllModal";
 import type {
   ExternalPortOccupant,
   InitialWarplanState,
+  PortConflictDetectedEvent,
   ProjectConfig,
   ProjectLogEvent,
   ProjectRuntime,
@@ -104,6 +105,10 @@ export function App() {
   const flowInstanceRef = useRef<ReactFlowInstance<WarplanNode, WarplanEdge> | null>(null);
   const nodesRef = useRef<WarplanNode[]>([]);
   nodesRef.current = nodes;
+  const storeRef = useRef<WarplanStore>(store);
+  storeRef.current = store;
+  const runtimesRef = useRef<Record<string, ProjectRuntime>>(runtimes);
+  runtimesRef.current = runtimes;
   const [pendingConflict, setPendingConflict] = useState<{
     target: ProjectConfig;
     conflictMemberId: string;
@@ -148,14 +153,18 @@ export function App() {
       conflicting: ProjectConfig | null;
       externalOccupant: ExternalPortOccupant | null;
       port: number;
+      allowAlternatePort?: boolean;
     }) => {
+      const canUseAlternate = params.allowAlternatePort !== false;
       let suggestedPort: number | null = null;
-      try {
-        suggestedPort = await invoke<number | null>("find_next_available_port", {
-          basePort: params.port,
-        });
-      } catch {
-        suggestedPort = params.port + 1;
+      if (canUseAlternate) {
+        try {
+          suggestedPort = await invoke<number | null>("find_next_available_port", {
+            basePort: params.port,
+          });
+        } catch {
+          suggestedPort = params.port + 1;
+        }
       }
       setPendingConflict({ ...params, suggestedPort });
     },
@@ -193,23 +202,25 @@ export function App() {
         }
       }
 
-      // Revisar si algún puerto web del grupo está ocupado por un proceso externo a Warplan
+      // Revisar si algún puerto fijo del grupo (Docker Compose resuelto con .env + webPort) está ocupado externamente
       for (const id of groupIds) {
         const member = store.projects.find((p) => p.id === id);
-        if (!member?.webPort) continue;
+        if (!member) continue;
         try {
-          const external = await invoke<ExternalPortOccupant | null>(
-            "check_external_port_occupant",
-            { port: member.webPort },
+          const externals = await invoke<ExternalPortOccupant[]>(
+            "check_project_port_conflicts",
+            { projectId: member.id },
           );
-          if (external) {
+          if (externals.length > 0) {
+            const first = externals[0];
             await openConflictDialog({
               target,
               conflictMemberId: member.id,
               groupIds,
               conflicting: null,
-              externalOccupant: external,
-              port: external.port,
+              externalOccupant: first,
+              port: first.port,
+              allowAlternatePort: member.webPort === first.port,
             });
             return;
           }
@@ -506,6 +517,38 @@ export function App() {
               ...prev,
               [projectId]: combined.length > 120_000 ? combined.slice(-100_000) : combined,
             };
+          });
+        }),
+      );
+
+      registerUnlisten(
+        await listen<PortConflictDetectedEvent>("port-conflict-detected", (event) => {
+          const { projectId, port, occupant } = event.payload;
+          const currentStore = storeRef.current;
+          const currentRuntimes = runtimesRef.current;
+          const target = currentStore.projects.find((p) => p.id === projectId);
+          if (!target) return;
+
+          const groupIds = getConnectedProjectGroup(projectId, currentStore.edges);
+          const conflicting =
+            currentStore.projects.find((other) => {
+              if (other.id === projectId) return false;
+              const rt = currentRuntimes[other.id];
+              const isActive = rt && (rt.status === "running" || rt.status === "starting");
+              return (
+                Boolean(isActive) &&
+                (other.webPort === port || rt.ports.some((p) => p.port === port))
+              );
+            }) ?? null;
+
+          void openConflictDialog({
+            target,
+            conflictMemberId: target.id,
+            groupIds,
+            conflicting,
+            externalOccupant: conflicting ? null : occupant,
+            port,
+            allowAlternatePort: target.webPort === port,
           });
         }),
       );

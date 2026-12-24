@@ -84,6 +84,13 @@ export interface ExternalPortOccupant {
   pid: number | null;
   processName: string;
   dockerContainer: string | null;
+  restartPolicy?: string | null;
+}
+
+export interface PortConflictDetectedEvent {
+  projectId: string;
+  port: number;
+  occupant: ExternalPortOccupant | null;
 }
 
 export interface TerminalSessionInfo {

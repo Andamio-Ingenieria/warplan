@@ -167,6 +167,17 @@ pub struct ExternalPortOccupant {
     pub pid: Option<u32>,
     pub process_name: String,
     pub docker_container: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_policy: Option<String>,
+}
+
+/// Evento emitido cuando un servidor falla al iniciar por un puerto ya ocupado
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortConflictDetectedEvent {
+    pub project_id: String,
+    pub port: u16,
+    pub occupant: Option<ExternalPortOccupant>,
 }
 
 /// Estado en vivo de una sesión de terminal extra
