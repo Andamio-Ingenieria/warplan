@@ -26,7 +26,8 @@ use crate::models::{
 };
 use crate::ports::{
     find_external_port_occupant, find_next_available_port as find_next_free_port,
-    mark_port_conflicts, scan_project_ports,
+    infer_effective_web_port, list_compose_published_ports, mark_port_conflicts,
+    scan_project_ports,
 };
 use crate::process::{kill_process_tree, ProcessManager};
 use crate::proxy::{bind_proxy_listener, serve_proxy_listener, ProxyState};
@@ -342,6 +343,40 @@ fn check_external_port_occupant(
     find_external_port_occupant(port, &managed_pids)
 }
 
+/// Inspecciona todos los puertos fijos del proyecto (Docker Compose resuelto con .env + webPort) antes de iniciar
+#[tauri::command]
+fn check_project_port_conflicts(
+    state: State<AppState>,
+    project_id: String,
+) -> Vec<ExternalPortOccupant> {
+    let project = {
+        let store = state.store.lock().unwrap();
+        store.projects.iter().find(|p| p.id == project_id).cloned()
+    };
+    let Some(project) = project else {
+        return Vec::new();
+    };
+
+    let managed_pids: Vec<u32> = state
+        .process_manager
+        .active_projects_info()
+        .into_iter()
+        .filter_map(|(_, pid)| pid)
+        .collect();
+
+    let mut ports_to_check = list_compose_published_ports(&project.path);
+    if let Some(web_port) = project.web_port {
+        if !ports_to_check.contains(&web_port) {
+            ports_to_check.push(web_port);
+        }
+    }
+
+    ports_to_check
+        .into_iter()
+        .filter_map(|port| find_external_port_occupant(port, &managed_pids))
+        .collect()
+}
+
 #[tauri::command]
 fn kill_external_port_occupant(
     pid: Option<u32>,
@@ -386,6 +421,7 @@ fn spawn_port_monitor(app: AppHandle) {
             };
 
             // Escaneo bloqueante en pool dedicado de Tokio para no frenar el runtime
+            let projects_for_infer = projects_snapshot.clone();
             let mut ports_by_project = tokio::task::spawn_blocking(move || {
                 let mut result = HashMap::new();
                 for (project_id, pid) in active {
@@ -405,13 +441,23 @@ fn spawn_port_monitor(app: AppHandle) {
                 let mut runtime = state.process_manager.get_runtime(&project_id);
                 let should_promote =
                     runtime.status == ProjectStatus::Starting && !ports.is_empty();
+                let inferred_web_port = projects_for_infer
+                    .iter()
+                    .find(|p| p.id == project_id)
+                    .and_then(|proj| infer_effective_web_port(proj, &ports));
+                let web_port_changed = inferred_web_port.is_some()
+                    && inferred_web_port != runtime.effective_web_port;
+
                 if matches!(
                     runtime.status,
                     ProjectStatus::Running | ProjectStatus::Starting
-                ) && (runtime.ports != ports || should_promote)
+                ) && (runtime.ports != ports || should_promote || web_port_changed)
                 {
                     if should_promote {
                         runtime.status = ProjectStatus::Running;
+                    }
+                    if let Some(next_web_port) = inferred_web_port {
+                        runtime.effective_web_port = Some(next_web_port);
                     }
                     runtime.ports = ports;
                     state.process_manager.set_runtime(runtime.clone());
@@ -738,6 +784,7 @@ pub fn run() {
             update_map_terrain,
             update_theme,
             check_external_port_occupant,
+            check_project_port_conflicts,
             kill_external_port_occupant,
             create_project_terminal,
             ensure_project_terminal,

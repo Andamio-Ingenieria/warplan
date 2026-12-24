@@ -109,7 +109,11 @@ pub fn find_external_port_occupant(
         }
     }
 
-    let docker_container = find_docker_container_on_port(port);
+    let docker_info = find_docker_container_on_port(port);
+    let (docker_container, restart_policy) = match docker_info {
+        Some((name, policy)) => (Some(name), policy),
+        None => (None, None),
+    };
     if external_pid.is_none() && docker_container.is_none() {
         return None;
     }
@@ -130,11 +134,12 @@ pub fn find_external_port_occupant(
         pid: external_pid,
         process_name,
         docker_container,
+        restart_policy,
     })
 }
 
-/// Consulta si algún contenedor Docker en ejecución publica el puerto indicado
-fn find_docker_container_on_port(port: u16) -> Option<String> {
+/// Consulta si algún contenedor Docker en ejecución publica el puerto indicado y su política de reinicio
+fn find_docker_container_on_port(port: u16) -> Option<(String, Option<String>)> {
     let filter = format!("publish={port}");
     let output = Command::new("docker")
         .args(["ps", "--filter", &filter, "--format", "{{.Names}}"])
@@ -148,7 +153,213 @@ fn find_docker_container_on_port(port: u16) -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())?
         .to_string();
-    Some(name)
+
+    let restart_policy = Command::new("docker")
+        .args([
+            "inspect",
+            "--format",
+            "{{.HostConfig.RestartPolicy.Name}}",
+            &name,
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Some((name, restart_policy))
+}
+
+/// Extrae el puerto en conflicto desde logs de error típicos de Docker, Go, Node, Ruby o Python
+pub fn extract_bind_error_port(text: &str) -> Option<u16> {
+    let lower = text.to_lowercase();
+
+    // Patrón Docker: "Bind for 0.0.0.0:5432 failed: port is already allocated"
+    if let Some(pos) = lower.rfind("bind for ") {
+        let rest = &lower[pos + "bind for ".len()..];
+        let segment = rest.split_whitespace().next().unwrap_or("");
+        if let Some(port) = parse_trailing_port(segment) {
+            return Some(port);
+        }
+    }
+
+    // Patrón Docker Desktop/OrbStack: "exposing port TCP 0.0.0.0:5432"
+    if let Some(pos) = lower.rfind("exposing port tcp ") {
+        let rest = &lower[pos + "exposing port tcp ".len()..];
+        let segment = rest.split_whitespace().next().unwrap_or("");
+        if let Some(port) = parse_trailing_port(segment) {
+            return Some(port);
+        }
+    }
+
+    // Patrón genérico: líneas con "address already in use" / "eaddrinuse" / "port is already allocated"
+    for line in lower.lines().rev() {
+        if line.contains("address already in use")
+            || line.contains("eaddrinuse")
+            || line.contains("port is already allocated")
+        {
+            if let Some(port) = extract_port_from_error_line(line) {
+                return Some(port);
+            }
+        }
+    }
+
+    None
+}
+
+fn parse_trailing_port(token: &str) -> Option<u16> {
+    let cleaned = token
+        .trim_matches(|c: char| {
+            !c.is_ascii_alphanumeric() && c != ':' && c != '.' && c != '[' && c != ']'
+        })
+        .trim_end_matches(':');
+    let (_, after_colon) = cleaned.rsplit_once(':')?;
+    let port: u16 = after_colon.parse().ok()?;
+    if port > 0 { Some(port) } else { None }
+}
+
+fn extract_port_from_error_line(line: &str) -> Option<u16> {
+    for token in line.split_whitespace().rev() {
+        if let Some(port) = parse_trailing_port(token) {
+            return Some(port);
+        }
+    }
+    None
+}
+
+/// Resuelve los puertos de host fijos declarados en `docker compose config --format json`
+pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
+    let dir = Path::new(project_path);
+    let is_wsl = parse_wsl_path(project_path).is_some();
+    if !is_wsl && !has_compose_file(dir) {
+        return Vec::new();
+    }
+
+    let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
+        Command::new("wsl.exe")
+            .args([
+                "-d",
+                &wsl.distro,
+                "--cd",
+                &wsl.linux_path,
+                "--",
+                "docker",
+                "compose",
+                "config",
+                "--format",
+                "json",
+            ])
+            .output()
+    } else {
+        Command::new("docker")
+            .args(["compose", "config", "--format", "json"])
+            .current_dir(dir)
+            .output()
+    };
+
+    let Ok(output) = output_res else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_compose_config_ports(&stdout)
+}
+
+/// Parsea `docker compose config --format json` extrayendo solo puertos de host fijos (omite efímeros)
+pub fn parse_compose_config_ports(raw: &str) -> Vec<u16> {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(services) = json.get("services").and_then(|s| s.as_object()) else {
+        return Vec::new();
+    };
+
+    let mut ports = Vec::new();
+    let mut seen = HashSet::new();
+    for service in services.values() {
+        let Some(port_entries) = service.get("ports").and_then(|p| p.as_array()) else {
+            continue;
+        };
+        for entry in port_entries {
+            let published = match entry.get("published") {
+                Some(serde_json::Value::String(s)) => s.trim().parse::<u16>().ok(),
+                Some(serde_json::Value::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()),
+                _ => None,
+            };
+            if let Some(p) = published {
+                if p > 0 && seen.insert(p) {
+                    ports.push(p);
+                }
+            }
+        }
+    }
+
+    ports
+}
+
+/// Infiere el puerto web efectivo desde los puertos activos (cubre .env y puertos efímeros Docker)
+pub fn infer_effective_web_port(project: &ProjectConfig, ports: &[PortInfo]) -> Option<u16> {
+    if ports.is_empty() {
+        return None;
+    }
+
+    // 1. Si el puerto configurado está activo, lo conservamos
+    if let Some(configured) = project.web_port {
+        if ports.iter().any(|p| p.port == configured) {
+            return Some(configured);
+        }
+    }
+
+    let web_names = ["app", "web", "frontend", "server", "api", "rails", "client", "ui"];
+    let db_names = [
+        "postgres",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "redis",
+        "mongo",
+        "mongodb",
+        "elasticsearch",
+        "opensearch",
+        "rabbitmq",
+        "kafka",
+        "mailhog",
+        "mailpit",
+        "db",
+        "database",
+    ];
+
+    let is_db = |service: &str| {
+        let s = service.to_lowercase();
+        db_names.iter().any(|name| s.contains(name))
+    };
+
+    // 2. Priorizar servicios Docker con nombre web típico (ej. app -> 3010 o efímero 32771)
+    for p in ports {
+        if p.source == PortSource::Docker {
+            let s = p.service.to_lowercase();
+            if web_names.iter().any(|name| s == *name || s.contains(name)) && !is_db(&s) {
+                return Some(p.port);
+            }
+        }
+    }
+
+    // 3. Priorizar puertos web conocidos que no sean de DB/cache
+    let preferred = [3000, 3001, 3010, 5173, 8000, 8080, 4000, 4200];
+    for candidate in preferred {
+        if ports.iter().any(|p| p.port == candidate && !is_db(&p.service)) {
+            return Some(candidate);
+        }
+    }
+
+    // 4. Primer puerto que no sea de DB/cache
+    ports
+        .iter()
+        .find(|p| !is_db(&p.service))
+        .map(|p| p.port)
 }
 
 /// Inspecciona sockets TCP en estado LISTEN pertenecientes al PID raíz o sus hijos
@@ -385,5 +596,82 @@ mod tests {
 
         let next = find_next_available_port(occupied - 1, &reserved).unwrap();
         assert!(next >= occupied + 2);
+    }
+
+    #[test]
+    fn extrae_puerto_desde_errores_de_bind() {
+        assert_eq!(
+            extract_bind_error_port(
+                "Error response from daemon: Bind for 0.0.0.0:5432 failed: port is already allocated"
+            ),
+            Some(5432)
+        );
+        assert_eq!(
+            extract_bind_error_port("Error: listen EADDRINUSE: address already in use :::3010"),
+            Some(3010)
+        );
+        assert_eq!(
+            extract_bind_error_port("listen tcp :8080: bind: address already in use"),
+            Some(8080)
+        );
+        assert_eq!(
+            extract_bind_error_port(
+                "ports are not available: exposing port TCP 0.0.0.0:5440 -> 0.0.0.0:0"
+            ),
+            Some(5440)
+        );
+        assert_eq!(extract_bind_error_port("All is well"), None);
+    }
+
+    #[test]
+    fn parsea_compose_config_omitiendo_puertos_efimeros() {
+        let sample = r#"{
+  "services": {
+    "app": {
+      "ports": [{"mode":"ingress","target":3000,"published":"3010","protocol":"tcp"}]
+    },
+    "postgres": {
+      "ports": [{"mode":"ingress","target":5432,"published":"5440","protocol":"tcp"}]
+    },
+    "redis": {
+      "ports": [{"mode":"ingress","target":6379,"protocol":"tcp"}]
+    }
+  }
+}"#;
+        let parsed = parse_compose_config_ports(sample);
+        assert!(parsed.contains(&3010));
+        assert!(parsed.contains(&5440));
+        assert_eq!(parsed.len(), 2);
+    }
+
+    #[test]
+    fn infiere_effective_web_port_priorizando_servicio_web_sobre_db() {
+        let proj = ProjectConfig {
+            id: "p1".into(),
+            name: "MCM".into(),
+            slug: "mcm".into(),
+            path: "/tmp".into(),
+            command: "make server".into(),
+            build_command: None,
+            web_port: Some(3000),
+            stack: vec![],
+            position: crate::models::Position::default(),
+            extra_terminals: vec![],
+        };
+        let ports = vec![
+            PortInfo {
+                port: 5440,
+                service: "postgres".into(),
+                source: PortSource::Docker,
+                conflict: false,
+            },
+            PortInfo {
+                port: 3010,
+                service: "app".into(),
+                source: PortSource::Docker,
+                conflict: false,
+            },
+        ];
+        assert_eq!(infer_effective_web_port(&proj, &ports), Some(3010));
     }
 }

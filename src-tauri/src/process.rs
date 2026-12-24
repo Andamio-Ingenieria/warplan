@@ -10,7 +10,10 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use sysinfo::{Pid, Signal, System};
 use tauri::{AppHandle, Emitter};
 
-use crate::models::{ProjectConfig, ProjectLogEvent, ProjectRuntime, ProjectStatus};
+use crate::models::{
+    PortConflictDetectedEvent, ProjectConfig, ProjectLogEvent, ProjectRuntime, ProjectStatus,
+};
+use crate::ports::{extract_bind_error_port, find_external_port_occupant};
 use crate::wsl::{parse_wsl_path, shell_single_quote};
 
 /// Representa un proceso activo lanzado mediante PTY
@@ -188,9 +191,11 @@ impl ProcessManager {
             }
         });
 
-        // Hilo dedicado para transmitir logs ANSI en vivo al frontend
+        // Hilo dedicado para transmitir logs ANSI en vivo al frontend y guardar la cola para detectar errores de puerto
         let app_logs = app.clone();
         let project_id_logs = project.id.clone();
+        let log_tail = Arc::new(Mutex::new(String::new()));
+        let log_tail_writer = log_tail.clone();
         thread::spawn(move || {
             let mut buffer = [0u8; 4096];
             loop {
@@ -198,6 +203,17 @@ impl ProcessManager {
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = String::from_utf8_lossy(&buffer[..n]).to_string();
+                        {
+                            let mut tail = log_tail_writer.lock().unwrap();
+                            tail.push_str(&chunk);
+                            if tail.len() > 8192 {
+                                let mut cut = tail.len() - 4096;
+                                while !tail.is_char_boundary(cut) {
+                                    cut += 1;
+                                }
+                                tail.drain(..cut);
+                            }
+                        }
                         let _ = app_logs.emit(
                             "project-log",
                             ProjectLogEvent {
@@ -226,20 +242,48 @@ impl ProcessManager {
             };
 
             let mut next_runtime = ProjectRuntime::stopped(project_id_wait.clone());
+            let mut bind_conflict_port: Option<u16> = None;
             if !was_manual {
                 if let Ok(status) = exit_status {
                     if !status.success() {
                         next_runtime.status = ProjectStatus::Error;
-                        next_runtime.last_error = Some(format!(
-                            "El proceso finalizó con código {}",
-                            status.exit_code()
-                        ));
+                        // Damos un instante al hilo lector para volcar las últimas líneas del PTY
+                        thread::sleep(Duration::from_millis(80));
+                        let tail_snapshot = log_tail.lock().unwrap().clone();
+                        if let Some(port) = extract_bind_error_port(&tail_snapshot) {
+                            bind_conflict_port = Some(port);
+                            next_runtime.last_error =
+                                Some(format!("Puerto :{port} ya está en uso"));
+                        } else {
+                            next_runtime.last_error = Some(format!(
+                                "El proceso finalizó con código {}",
+                                status.exit_code()
+                            ));
+                        }
                     }
                 }
             }
 
             manager.set_runtime(next_runtime.clone());
             let _ = app_wait.emit("runtime-updated", &next_runtime);
+
+            if let Some(port) = bind_conflict_port {
+                let managed_pids: Vec<u32> = manager
+                    .active_projects_info()
+                    .into_iter()
+                    .filter(|(id, _)| id != &project_id_wait)
+                    .filter_map(|(_, pid)| pid)
+                    .collect();
+                let occupant = find_external_port_occupant(port, &managed_pids);
+                let _ = app_wait.emit(
+                    "port-conflict-detected",
+                    PortConflictDetectedEvent {
+                        project_id: project_id_wait,
+                        port,
+                        occupant,
+                    },
+                );
+            }
         });
 
         Ok(())
@@ -357,6 +401,8 @@ impl ProcessManager {
         let manager = self.clone();
         let app_wait = app.clone();
         let project_id_wait = project.id.clone();
+        let project_path_wait = project.path.clone();
+        let build_cmd_wait = build_cmd;
         thread::spawn(move || {
             let exit_status = child.wait();
             let was_manual = {
@@ -371,6 +417,17 @@ impl ProcessManager {
             if !was_manual {
                 if let Ok(status) = exit_status {
                     if status.success() {
+                        // Si el build ejecutó `docker compose run`, detenemos contenedores auxiliares levantados
+                        if build_uses_compose_run(&build_cmd_wait) {
+                            let _ = app_wait.emit(
+                                "project-log",
+                                ProjectLogEvent {
+                                    project_id: project_id_wait.clone(),
+                                    chunk: "\r\n\x1b[33m[Warplan Build] Limpiando contenedores auxiliares del build...\x1b[0m\r\n".to_string(),
+                                },
+                            );
+                            run_docker_compose_down(&project_path_wait);
+                        }
                         let _ = app_wait.emit(
                             "project-log",
                             ProjectLogEvent {
@@ -483,6 +540,12 @@ impl ProcessManager {
     }
 }
 
+/// Detecta si un comando de build usa `docker compose run` (puede dejar servicios auxiliares encendidos)
+fn build_uses_compose_run(build_cmd: &str) -> bool {
+    let lower = build_cmd.to_lowercase();
+    (lower.contains("docker compose") || lower.contains("docker-compose")) && lower.contains(" run ")
+}
+
 /// Determina si un proyecto usa Docker Compose por comando o archivos en su carpeta
 fn uses_docker_compose(project_path: &str, command: &str) -> bool {
     if command.contains("docker") && command.contains("compose") {
@@ -561,7 +624,7 @@ fn build_shell_command(
 ) -> CommandBuilder {
     if let Some(wsl) = parse_wsl_path(raw_path) {
         let full_cmd = if let Some(port) = port_override {
-            format!("export PORT={port} VITE_PORT={port} WEB_PORT={port}; {command}")
+            format!("export PORT={port} APP_PORT={port} VITE_PORT={port} WEB_PORT={port}; {command}")
         } else {
             command.to_string()
         };
@@ -591,6 +654,7 @@ fn build_shell_command(
         if let Some(port) = port_override {
             let port_str = port.to_string();
             cmd.env("PORT", &port_str);
+            cmd.env("APP_PORT", &port_str);
             cmd.env("VITE_PORT", &port_str);
             cmd.env("WEB_PORT", &port_str);
         }
@@ -605,6 +669,7 @@ fn build_shell_command(
         if let Some(port) = port_override {
             let port_str = port.to_string();
             cmd.env("PORT", &port_str);
+            cmd.env("APP_PORT", &port_str);
             cmd.env("VITE_PORT", &port_str);
             cmd.env("WEB_PORT", &port_str);
         }
@@ -706,5 +771,12 @@ mod tests {
             last_error: None,
         });
         assert!(manager.active_projects_info().is_empty());
+    }
+
+    #[test]
+    fn detecta_build_con_docker_compose_run() {
+        assert!(build_uses_compose_run("docker compose run --rm app bundle install"));
+        assert!(build_uses_compose_run("docker-compose run --rm web npm ci"));
+        assert!(!build_uses_compose_run("docker compose build"));
     }
 }

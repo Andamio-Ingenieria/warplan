@@ -103,6 +103,13 @@ export function PortConflictModal({
           ) : null}
           .
         </p>
+        {externalOccupant?.restartPolicy === "always" && (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+            Este contenedor tiene{" "}
+            <span className="font-mono">restart: always</span>. Detenerlo lo libera ahora, pero
+            volverá a iniciar al reiniciar Docker.
+          </p>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">

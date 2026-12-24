@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -78,11 +79,13 @@ pub fn detect_project(path: &Path) -> DetectedProjectInfo {
         if suggested_command.is_none() {
             suggested_command = Some("docker compose up".to_string());
         }
-        if suggested_build_command.is_none() {
-            if let Ok(content) = fs::read_to_string(compose_file) {
-                if has_compose_build(&content) {
-                    suggested_build_command = Some("docker compose build".to_string());
-                }
+        if let Ok(content) = fs::read_to_string(&compose_file) {
+            if suggested_build_command.is_none() && has_compose_build(&content) {
+                suggested_build_command = Some("docker compose build".to_string());
+            }
+            let env_vars = load_dotenv_vars(path);
+            if let Some(port) = detect_compose_web_port(&content, &env_vars) {
+                suggested_port.get_or_insert(port);
             }
         }
     }
@@ -210,6 +213,152 @@ fn has_compose_build(compose: &str) -> bool {
     })
 }
 
+/// Lee variables simples KEY=VALUE desde `.env` (si existe) para resolver puertos parametrizados
+fn load_dotenv_vars(dir: &Path) -> HashMap<String, String> {
+    let mut vars = HashMap::new();
+    let Ok(content) = fs::read_to_string(dir.join(".env")) else {
+        return vars;
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cleaned = trimmed.strip_prefix("export ").unwrap_or(trimmed);
+        if let Some((key, val)) = cleaned.split_once('=') {
+            let k = key.trim();
+            let v = val.trim().trim_matches('"').trim_matches('\'');
+            if !k.is_empty() {
+                vars.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    vars
+}
+
+/// Resuelve expresiones tipo `${APP_PORT:-3000}` o `${APP_PORT}` usando `.env` y valor por defecto
+fn resolve_compose_vars(input: &str, env_vars: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = input;
+
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let expr = &after[..end];
+        let (var_name, default_val) = if let Some((k, d)) = expr.split_once(":-") {
+            (k.trim(), Some(d.trim()))
+        } else if let Some((k, d)) = expr.split_once('-') {
+            (k.trim(), Some(d.trim()))
+        } else {
+            (expr.trim(), None)
+        };
+
+        if let Some(val) = env_vars.get(var_name).filter(|v| !v.is_empty()) {
+            out.push_str(val);
+        } else if let Some(def) = default_val {
+            out.push_str(def);
+        }
+        rest = &after[end + 1..];
+    }
+
+    out.push_str(rest);
+    out
+}
+
+/// Extrae el puerto web fijo publicado por Docker Compose (omite servicios de DB/cache y puertos efímeros)
+fn detect_compose_web_port(compose: &str, env_vars: &HashMap<String, String>) -> Option<u16> {
+    let db_names = [
+        "postgres",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "redis",
+        "mongo",
+        "mongodb",
+        "elasticsearch",
+        "opensearch",
+        "db",
+        "database",
+    ];
+    let mut current_service = String::new();
+    let mut in_services = false;
+    let mut in_ports = false;
+    let mut service_indent: Option<usize> = None;
+    let mut fallback: Option<u16> = None;
+
+    for raw_line in compose.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw_line.len() - raw_line.trim_start().len();
+
+        if indent == 0 {
+            in_services = trimmed == "services:";
+            in_ports = false;
+            service_indent = None;
+            continue;
+        }
+        if !in_services {
+            continue;
+        }
+
+        if service_indent.is_none() || indent == service_indent.unwrap() {
+            if let Some(name) = trimmed.strip_suffix(':') {
+                service_indent = Some(indent);
+                current_service = name.trim().to_lowercase();
+                in_ports = false;
+                continue;
+            }
+        }
+
+        if trimmed == "ports:" {
+            in_ports = true;
+            continue;
+        }
+
+        if in_ports && trimmed.starts_with('-') {
+            let spec = trimmed
+                .trim_start_matches('-')
+                .trim()
+                .trim_matches('"')
+                .trim_matches('\'');
+            let resolved = resolve_compose_vars(spec, env_vars);
+            // Ignorar puertos efímeros (sin ':' de host:contenedor)
+            let Some((host_part, _container_part)) = resolved.rsplit_once(':') else {
+                continue;
+            };
+            let host_port_str = host_part.rsplit(':').next().unwrap_or(host_part).trim();
+            let Ok(port) = host_port_str.parse::<u16>() else {
+                continue;
+            };
+            if port == 0 {
+                continue;
+            }
+
+            let is_db = db_names.iter().any(|name| current_service.contains(name));
+            if is_db {
+                continue;
+            }
+            if ["app", "web", "frontend", "server", "api"]
+                .iter()
+                .any(|name| current_service.contains(name))
+            {
+                return Some(port);
+            }
+            fallback.get_or_insert(port);
+        } else if in_ports && !trimmed.starts_with('-') {
+            in_ports = false;
+        }
+    }
+
+    fallback
+}
+
 fn detect_node_build_command(path: &Path) -> String {
     if path.join("pnpm-lock.yaml").exists() {
         "pnpm run build".to_string()
@@ -333,5 +482,30 @@ mod tests {
         let dir_rails = tempdir().unwrap();
         fs::write(dir_rails.path().join("Gemfile"), "gem 'rails'\n").unwrap();
         assert_eq!(detect_project(dir_rails.path()).suggested_build_command, None);
+    }
+
+    #[test]
+    fn resuelve_puerto_compose_desde_dotenv_y_omite_db_y_efimeros() {
+        let dir = tempdir().unwrap();
+        fs::write(
+            dir.path().join("docker-compose.yml"),
+            r#"services:
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+  redis:
+    ports:
+      - "6379"
+  app:
+    build: .
+    ports:
+      - "${APP_PORT:-3000}:3000"
+"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join(".env"), "APP_PORT=3010\nPOSTGRES_PORT=5440\n").unwrap();
+
+        let info = detect_project(dir.path());
+        assert_eq!(info.suggested_port, Some(3010));
     }
 }
