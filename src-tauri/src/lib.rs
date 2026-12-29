@@ -27,7 +27,7 @@ use crate::models::{
 };
 use crate::ports::{
     find_external_port_occupant, find_next_available_port as find_next_free_port,
-    find_wsl_port_occupant,
+    find_wsl_port_occupant, scan_wsl_listeners, WslListener,
     infer_effective_web_port, mark_port_conflicts,
     scan_project_ports,
 };
@@ -657,10 +657,22 @@ fn spawn_port_monitor(app: AppHandle) {
             // Escaneo bloqueante en pool dedicado de Tokio para no frenar el runtime
             let projects_for_infer = projects_snapshot.clone();
             let mut ports_by_project = tokio::task::spawn_blocking(move || {
+                // Un escaneo de WSL por distro con proyectos activos (no uno por proyecto)
+                let wsl_listeners: HashMap<String, Vec<WslListener>> = active
+                    .iter()
+                    .filter_map(|(id, _)| projects_snapshot.iter().find(|p| &p.id == id))
+                    .filter_map(|p| parse_wsl_path(&p.path).map(|w| w.distro))
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .map(|distro| {
+                        let listeners = scan_wsl_listeners(&distro);
+                        (distro, listeners)
+                    })
+                    .collect();
                 let mut result = HashMap::new();
                 for (project_id, pid) in active {
                     if let Some(proj) = projects_snapshot.iter().find(|p| p.id == project_id) {
-                        let scanned = scan_project_ports(proj, pid);
+                        let scanned = scan_project_ports(proj, pid, &wsl_listeners);
                         result.insert(project_id, scanned);
                     }
                 }

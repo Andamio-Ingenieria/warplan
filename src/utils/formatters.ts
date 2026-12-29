@@ -133,6 +133,8 @@ export interface ActivePortEntry {
   service: string;
   source: "local" | "docker";
   conflict: boolean;
+  /** Puerto web principal del proyecto (la app, no un servicio auxiliar) */
+  isApp: boolean;
   projectId: string;
   projectName: string;
   projectColor: string;
@@ -159,6 +161,7 @@ export function collectActivePortsList(
         service: p.service,
         source: p.source,
         conflict: p.conflict,
+        isApp: p.port === (rt.effectiveWebPort ?? project.webPort),
         projectId: project.id,
         projectName: project.name,
         projectColor: getProjectColor(project.id),
