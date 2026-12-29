@@ -228,13 +228,20 @@ fn extract_port_from_error_line(line: &str) -> Option<u16> {
 
 /// Resuelve los puertos de host fijos declarados en `docker compose config --format json`
 pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
+    compose_config_json(project_path)
+        .map(|raw| parse_compose_config_ports(&raw))
+        .unwrap_or_default()
+}
+
+/// Ejecuta `docker compose config --format json` en la carpeta del proyecto (o dentro de WSL)
+pub fn compose_config_json(project_path: &str) -> Option<String> {
     let dir = Path::new(project_path);
     let is_wsl = parse_wsl_path(project_path).is_some();
     if !is_wsl && !has_compose_file(dir) {
-        return Vec::new();
+        return None;
     }
 
-    let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
+    let output = if let Some(wsl) = parse_wsl_path(project_path) {
         hidden_command("wsl.exe")
             .args([
                 "-d",
@@ -254,17 +261,13 @@ pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
             .args(["compose", "config", "--format", "json"])
             .current_dir(dir)
             .output()
-    };
-
-    let Ok(output) = output_res else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
     }
+    .ok()?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_compose_config_ports(&stdout)
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 /// Parsea `docker compose config --format json` extrayendo solo puertos de host fijos (omite efímeros)
@@ -434,7 +437,7 @@ pub fn find_next_available_port(base_port: u16, reserved_ports: &HashSet<u16>) -
     None
 }
 
-fn is_port_free(port: u16) -> bool {
+pub fn is_port_free(port: u16) -> bool {
     let v4_ok = TcpListener::bind(("127.0.0.1", port)).is_ok();
     if !v4_ok {
         return false;
@@ -448,7 +451,7 @@ fn is_port_free(port: u16) -> bool {
 }
 
 /// Ejecuta `docker compose ps --format json` en la carpeta del proyecto (o dentro de WSL)
-fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
+pub fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
     let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
         hidden_command("wsl.exe")
             .args([

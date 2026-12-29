@@ -44,7 +44,9 @@ import type {
   ProjectConfig,
   ProjectLogEvent,
   ProjectRuntime,
+  SavedTerminalTab,
   TerminalExitEvent,
+  ContainerLogsEvent,
   TerminalOutputEvent,
   TerminalSessionInfo,
   ThemeMode,
@@ -87,6 +89,9 @@ export function App() {
   const [logsByProject, setLogsByProject] = useState<Record<string, string>>({});
   const [activeTabByProject, setActiveTabByProject] = useState<Record<string, string>>({});
   const [terminalBuffers, setTerminalBuffers] = useState<Record<string, string>>({});
+  const [containerTabsByProject, setContainerTabsByProject] = useState<
+    Record<string, SavedTerminalTab[]>
+  >({});
   const [aliveTerminals, setAliveTerminals] = useState<Record<string, boolean>>({});
   const lastTerminalSeqRef = useRef<Record<string, number>>({});
   const [nodes, setNodes] = useState<WarplanNode[]>([]);
@@ -600,6 +605,19 @@ export function App() {
               [terminalId]: combined.length > 200_000 ? combined.slice(-160_000) : combined,
             };
           });
+        }),
+      );
+
+      registerUnlisten(
+        await listen<ContainerLogsEvent>("container-logs", (event) => {
+          const { projectId, tabs } = event.payload;
+          setContainerTabsByProject((prev) => ({ ...prev, [projectId]: tabs }));
+          // Si la pestaña activa era de un contenedor que ya no existe, volver a Logs
+          if (tabs.length === 0) {
+            setActiveTabByProject((prev) =>
+              prev[projectId]?.startsWith("logs:") ? { ...prev, [projectId]: "logs" } : prev,
+            );
+          }
         }),
       );
 
@@ -1226,6 +1244,7 @@ export function App() {
         logsBuffer={selectedProject ? logsByProject[selectedProject.id] ?? "" : ""}
         activeTabId={selectedProject ? activeTabByProject[selectedProject.id] ?? "logs" : "logs"}
         extraTerminals={selectedProject?.extraTerminals ?? []}
+        containerTabs={selectedProject ? containerTabsByProject[selectedProject.id] ?? [] : []}
         terminalBuffers={terminalBuffers}
         aliveTerminals={aliveTerminals}
         theme={activeTheme}

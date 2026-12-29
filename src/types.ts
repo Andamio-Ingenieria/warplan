@@ -109,6 +109,12 @@ export interface TerminalOutputEvent {
   chunk: string;
 }
 
+/** Pestañas de logs por servicio de Docker Compose de un proyecto (vacío al detenerlo) */
+export interface ContainerLogsEvent {
+  projectId: string;
+  tabs: SavedTerminalTab[];
+}
+
 export interface TerminalExitEvent {
   terminalId: string;
   projectId: string;
