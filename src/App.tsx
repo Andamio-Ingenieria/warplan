@@ -1321,6 +1321,7 @@ export function App() {
                 await invoke("kill_external_port_occupant", {
                   pid: conflict.externalOccupant.pid,
                   dockerContainer: conflict.externalOccupant.dockerContainer,
+                  wslDistro: conflict.externalOccupant.wslDistro ?? null,
                 });
               }
             } catch (err) {

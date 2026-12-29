@@ -27,6 +27,7 @@ use crate::models::{
 };
 use crate::ports::{
     find_external_port_occupant, find_next_available_port as find_next_free_port,
+    find_wsl_port_occupant,
     infer_effective_web_port, mark_port_conflicts,
     scan_project_ports,
 };
@@ -426,6 +427,16 @@ fn find_next_available_port(state: State<AppState>, base_port: u16) -> Option<u1
     let runtimes = state.process_manager.snapshot_runtimes(&ids);
 
     let mut reserved = HashSet::new();
+    // Lo que escucha dentro de WSL (Docker, servers de proyectos WSL) no se ve desde Windows
+    let distros: HashSet<String> = store
+        .projects
+        .iter()
+        .filter_map(|p| parse_wsl_path(&p.path))
+        .map(|w| w.distro)
+        .collect();
+    for distro in distros {
+        reserved.extend(compose::wsl_listening_ports(&distro).unwrap_or_default());
+    }
     for rt in runtimes {
         if matches!(rt.status, ProjectStatus::Running | ProjectStatus::Starting) {
             if let Some(p) = rt.effective_web_port {
@@ -574,10 +585,14 @@ fn check_project_port_conflicts(
 
     // Solo el puerto web pide confirmación: los demás puertos de Compose (Postgres, Redis...)
     // se remapean automáticamente al iniciar (ver `compose::prepare`)
+    let wsl = parse_wsl_path(&project.path);
     project
         .web_port
         .into_iter()
-        .filter_map(|port| find_external_port_occupant(port, &managed_pids))
+        .filter_map(|port| match &wsl {
+            Some(wsl) => find_wsl_port_occupant(&wsl.distro, port),
+            None => find_external_port_occupant(port, &managed_pids),
+        })
         .collect()
 }
 
@@ -585,10 +600,19 @@ fn check_project_port_conflicts(
 fn kill_external_port_occupant(
     pid: Option<u32>,
     docker_container: Option<String>,
+    wsl_distro: Option<String>,
 ) -> Result<(), String> {
     // Si pertenece a un contenedor Docker, detenemos solo ese contenedor (no el daemon de Docker)
     if let Some(container) = docker_container {
-        let output = crate::wsl::hidden_command("docker")
+        let mut cmd = match &wsl_distro {
+            Some(distro) => {
+                let mut c = crate::wsl::hidden_command("wsl.exe");
+                c.args(["-d", distro, "--", "docker"]);
+                c
+            }
+            None => crate::wsl::hidden_command("docker"),
+        };
+        let output = cmd
             .args(["stop", &container])
             .output()
             .map_err(|e| format!("Error deteniendo contenedor {container}: {e}"))?;

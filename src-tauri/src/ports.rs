@@ -134,6 +134,51 @@ pub fn find_external_port_occupant(
         process_name,
         docker_container,
         restart_policy,
+        wsl_distro: None,
+    })
+}
+
+/// Ocupante de un puerto dentro de WSL: ahí escuchan Docker y los servers de proyectos WSL,
+/// que no aparecen en los sockets de Windows (y `docker` no existe del lado Windows).
+pub fn find_wsl_port_occupant(distro: &str, port: u16) -> Option<ExternalPortOccupant> {
+    let wsl = |args: &[&str]| {
+        hidden_command("wsl.exe")
+            .args(["-d", distro, "--"])
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let listening = wsl(&["ss", "-Hltnp", &format!("sport = :{port}")])?;
+    let line = listening.lines().find(|l| !l.trim().is_empty())?;
+    let docker_container = wsl(&[
+        "docker",
+        "ps",
+        "--filter",
+        &format!("publish={port}"),
+        "--format",
+        "{{.Names}}",
+    ])
+    .and_then(|out| out.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string));
+    // `users:(("puma",pid=123,fd=5))` solo aparece si el proceso es del mismo usuario
+    let process_name = match &docker_container {
+        Some(_) => "docker".to_string(),
+        None => line
+            .split("((\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("proceso en WSL")
+            .to_string(),
+    };
+
+    Some(ExternalPortOccupant {
+        port,
+        pid: None,
+        process_name,
+        docker_container,
+        restart_policy: None,
+        wsl_distro: Some(distro.to_string()),
     })
 }
 
@@ -463,13 +508,17 @@ pub fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo
                 "docker",
                 "compose",
                 "ps",
+                "-a",
+                "--status",
+                "running",
                 "--format",
                 "json",
             ])
             .output()
     } else {
+        // `-a --status running`: incluye contenedores one-off de `docker compose run`
         hidden_command("docker")
-            .args(["compose", "ps", "--format", "json"])
+            .args(["compose", "ps", "-a", "--status", "running", "--format", "json"])
             .current_dir(dir)
             .output()
     };

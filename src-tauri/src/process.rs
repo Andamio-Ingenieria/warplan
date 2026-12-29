@@ -598,6 +598,9 @@ fn run_docker_compose_stop(project_path: &str) {
 /// Adapta comandos comunes cuando el usuario elige iniciar en un puerto alternativo
 pub fn apply_port_override(command: &str, port: u16) -> String {
     let trimmed = command.trim();
+    if let Some(replaced) = replace_explicit_port(trimmed, port) {
+        return replaced;
+    }
     let lower = trimmed.to_lowercase();
 
     if (lower.contains("rails s") || lower.contains("rails server"))
@@ -616,6 +619,36 @@ pub fn apply_port_override(command: &str, port: u16) -> String {
     }
 
     trimmed.to_string()
+}
+
+/// Reemplaza un puerto explícito del comando (`-p N`, `--port N`, `--port=N`, o el
+/// `[host:]N` de `runserver`); si no lo hubiera, el puerto alternativo no se aplicaría.
+// ponytail: toca cualquier `-p <número>` de la cadena (ej. `ssh -p 22`), no solo el del server.
+fn replace_explicit_port(command: &str, port: u16) -> Option<String> {
+    let is_port = |t: &str| t.parse::<u16>().is_ok();
+    let mut tokens: Vec<String> = command.split(' ').map(str::to_string).collect();
+    let mut replaced = false;
+    for i in 0..tokens.len() {
+        let prev = if i > 0 { tokens[i - 1].as_str() } else { "" };
+        let next = if (prev == "-p" || prev == "--port") && is_port(&tokens[i]) {
+            Some(port.to_string())
+        } else if tokens[i].strip_prefix("--port=").is_some_and(is_port) {
+            Some(format!("--port={port}"))
+        } else if prev == "runserver" {
+            match tokens[i].rsplit_once(':') {
+                Some((host, p)) if is_port(p) => Some(format!("{host}:{port}")),
+                None if is_port(&tokens[i]) => Some(port.to_string()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            tokens[i] = next;
+            replaced = true;
+        }
+    }
+    replaced.then(|| tokens.join(" "))
 }
 
 /// Construye el comando usando la shell del sistema (o `wsl.exe` en rutas UNC de WSL en Windows)
@@ -776,6 +809,26 @@ mod tests {
             "python manage.py runserver 0.0.0.0:8001"
         );
         assert_eq!(apply_port_override("make server", 3001), "make server");
+        // Puertos explícitos se reemplazan en vez de quedar fijos
+        assert_eq!(
+            apply_port_override("docker compose up -d && bin/rails server -b 0.0.0.0 -p 3000", 3001),
+            "docker compose up -d && bin/rails server -b 0.0.0.0 -p 3001"
+        );
+        assert_eq!(
+            apply_port_override("npm run serve -- --port 3000", 3002),
+            "npm run serve -- --port 3002"
+        );
+        assert_eq!(apply_port_override("vite --port=5173", 5174), "vite --port=5174");
+        assert_eq!(
+            apply_port_override("python manage.py runserver 0.0.0.0:8000", 8001),
+            "python manage.py runserver 0.0.0.0:8001"
+        );
+        assert_eq!(
+            apply_port_override("./manage.py runserver 8000", 8001),
+            "./manage.py runserver 8001"
+        );
+        // `-p` sin número (ej. nombre de proyecto de compose) no se toca
+        assert_eq!(apply_port_override("docker compose -p web up", 3001), "docker compose -p web up");
     }
 
     #[test]

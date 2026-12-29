@@ -225,9 +225,13 @@ fn render_override(
 /// Puertos en escucha dentro de WSL (`ss -Hltn`), donde Docker publica los contenedores.
 /// Fuera de WSL devuelve `None` y se usa el chequeo local de bind.
 fn listening_ports(project_path: &str) -> Option<HashSet<u16>> {
-    let wsl = parse_wsl_path(project_path)?;
+    wsl_listening_ports(&parse_wsl_path(project_path)?.distro)
+}
+
+/// Puertos TCP en escucha dentro de una distro de WSL
+pub fn wsl_listening_ports(distro: &str) -> Option<HashSet<u16>> {
     let output = hidden_command("wsl.exe")
-        .args(["-d", &wsl.distro, "--", "ss", "-Hltn"])
+        .args(["-d", distro, "--", "ss", "-Hltn"])
         .output()
         .ok()?;
     output

@@ -172,6 +172,9 @@ pub struct ExternalPortOccupant {
     pub docker_container: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_policy: Option<String>,
+    /// Distro de WSL donde vive el ocupante (Docker/servicios de WSL no se ven desde Windows)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl_distro: Option<String>,
 }
 
 /// Evento emitido cuando un servidor falla al iniciar por un puerto ya ocupado

@@ -87,6 +87,8 @@ export interface ExternalPortOccupant {
   processName: string;
   dockerContainer: string | null;
   restartPolicy?: string | null;
+  /** Distro de WSL donde vive el ocupante */
+  wslDistro?: string | null;
 }
 
 export interface PortConflictDetectedEvent {
