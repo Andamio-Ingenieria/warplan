@@ -1,3 +1,17 @@
+/// `Command` que en Windows no abre ventana de consola (si no, cada sondeo de
+/// `wsl.exe`/`docker` en segundo plano hace parpadear una consola)
+pub fn hidden_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Representa una ruta de carpeta dentro de Windows Subsystem for Linux (WSL)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WslPath {

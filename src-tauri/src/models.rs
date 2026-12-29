@@ -19,6 +19,9 @@ impl Default for Position {
 pub struct SavedTerminalTab {
     pub id: String,
     pub title: String,
+    /// Comando que se escribe en la terminal al iniciar el proyecto (Ctrl+C al detenerlo)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// Configuración persistida de un proyecto en Warplan

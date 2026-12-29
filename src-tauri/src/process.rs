@@ -572,7 +572,7 @@ fn is_local_port_reachable(port: u16) -> bool {
 /// Ejecuta `docker compose down` en local o dentro de WSL si la ruta pertenece a WSL
 fn run_docker_compose_down(project_path: &str) {
     if let Some(wsl) = parse_wsl_path(project_path) {
-        let _ = std::process::Command::new("wsl.exe")
+        let _ = crate::wsl::hidden_command("wsl.exe")
             .args([
                 "-d",
                 &wsl.distro,
@@ -585,7 +585,7 @@ fn run_docker_compose_down(project_path: &str) {
             ])
             .output();
     } else {
-        let _ = std::process::Command::new("docker")
+        let _ = crate::wsl::hidden_command("docker")
             .args(["compose", "down"])
             .current_dir(project_path)
             .output();
