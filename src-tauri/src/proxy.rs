@@ -118,10 +118,11 @@ async fn handle_request(
     };
 
     let Some(project) = project else {
+        let safe_slug = escape_html(&slug);
         return Ok(html_response(
             StatusCode::NOT_FOUND,
             "Proyecto no encontrado",
-            &format!("No existe ningún proyecto en Warplan con el slug <code>{slug}</code>."),
+            &format!("No existe ningún proyecto en Warplan con el slug <code>{safe_slug}</code>."),
         ));
     };
 
@@ -130,17 +131,19 @@ async fn handle_request(
         runtime.status,
         ProjectStatus::Running | ProjectStatus::Starting
     ) {
+        let safe_name = escape_html(&project.name);
         return Ok(html_response(
             StatusCode::SERVICE_UNAVAILABLE,
-            &format!("{} está detenido", project.name),
+            &format!("{safe_name} está detenido"),
             "Inicia el servidor desde el Mapa de Guerra de Warplan para acceder a esta URL.",
         ));
     }
 
     let Some(target_port) = resolve_target_port(&project, &runtime) else {
+        let safe_name = escape_html(&project.name);
         return Ok(html_response(
             StatusCode::BAD_GATEWAY,
-            &format!("{} sin puerto web detectado", project.name),
+            &format!("{safe_name} sin puerto web detectado"),
             "Configura un puerto web en la tarjeta del proyecto o espera a que el servidor termine de iniciar.",
         ));
     };
@@ -237,6 +240,21 @@ async fn connect_upstream(port: u16) -> Option<TcpStream> {
     }
     let v6 = SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port));
     TcpStream::connect(v6).await.ok()
+}
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn empty_body() -> RespBody {
@@ -366,6 +384,14 @@ mod tests {
             last_error: None,
         };
         assert_eq!(resolve_target_port(&project, &runtime), Some(3001));
+    }
+
+    #[test]
+    fn escapa_html_en_datos_reflejados() {
+        assert_eq!(
+            escape_html(r#"<script>alert("x&'y")</script>"#),
+            "&lt;script&gt;alert(&quot;x&amp;&#39;y&quot;)&lt;/script&gt;"
+        );
     }
 
     #[tokio::test]

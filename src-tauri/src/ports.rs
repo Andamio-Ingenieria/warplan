@@ -687,9 +687,9 @@ mod tests {
             vec![(3000, "ruby".to_string(), 123), (8080, "node".to_string(), 77)]
         );
 
-        let stat = "'/proc/123/cwd' -> '/home/jp/dev/app'\n'/proc/1/cwd'\n";
+        let stat = "'/proc/123/cwd' -> '/home/dev/app'\n'/proc/1/cwd'\n";
         let cwds = parse_proc_cwds(stat);
-        assert_eq!(cwds.get(&123).map(String::as_str), Some("/home/jp/dev/app"));
+        assert_eq!(cwds.get(&123).map(String::as_str), Some("/home/dev/app"));
         assert_eq!(cwds.len(), 1);
     }
 
@@ -699,7 +699,7 @@ mod tests {
             id: "p".into(),
             name: "App".into(),
             slug: "app".into(),
-            path: r"\\wsl.localhost\Ubuntu\home\jp\dev\app".into(),
+            path: r"\\wsl.localhost\Ubuntu\home\dev\app".into(),
             command: "x".into(),
             build_command: None,
             web_port: Some(3000),
@@ -710,9 +710,9 @@ mod tests {
         let listeners = HashMap::from([(
             "Ubuntu".to_string(),
             vec![
-                WslListener { port: 3000, process: "ruby".into(), cwd: "/home/jp/dev/app".into() },
-                WslListener { port: 3035, process: "node".into(), cwd: "/home/jp/dev/app/client".into() },
-                WslListener { port: 4000, process: "ruby".into(), cwd: "/home/jp/dev/app-otro".into() },
+                WslListener { port: 3000, process: "ruby".into(), cwd: "/home/dev/app".into() },
+                WslListener { port: 3035, process: "node".into(), cwd: "/home/dev/app/client".into() },
+                WslListener { port: 4000, process: "ruby".into(), cwd: "/home/dev/app-otro".into() },
             ],
         )]);
         let ports: Vec<u16> = scan_project_ports(&project, None, &listeners).iter().map(|p| p.port).collect();

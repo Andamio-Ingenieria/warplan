@@ -42,7 +42,7 @@ impl TerminalManager {
         let guard = self.sessions.lock().unwrap();
         guard
             .values()
-            .filter(|s| project_id.map_or(true, |pid| s.project_id == pid))
+            .filter(|s| project_id.is_none_or(|pid| s.project_id == pid))
             .map(|s| TerminalSessionInfo {
                 id: s.id.clone(),
                 project_id: s.project_id.clone(),

@@ -2,7 +2,7 @@
 name = "warplan"
 version = "0.8.0"
 description = "Mapa de guerra táctico para gestionar proyectos locales, servidores y puertos"
-authors = ["Daniel"]
+authors = ["Andamio Tecnología SpA"]
 license = "MIT"
 edition = "2021"
 

@@ -64,6 +64,8 @@ Warplan/
 │   │   ├── InteractiveTerminal.tsx # Terminal xterm.js interactiva con soporte Raw PTY
 │   │   ├── CommandComposer.tsx # Editor multilínea con historial y autocompletado
 │   │   ├── ProjectModal.tsx    # Modal nativo para crear/editar y autodetectar carpetas
+│   │   ├── ActivePortsPanel.tsx # Panel flotante de puertos activos
+│   │   ├── BuildConfirmModal.tsx # Confirmación antes de ejecutar build opcional
 │   │   ├── PortConflictModal.tsx # Alerta de puerto ocupado (interno o externo)
 │   │   └── StopAllModal.tsx    # Confirmación antes de apagar todos los servidores
 │   └── utils/
@@ -79,6 +81,7 @@ Warplan/
         ├── models.rs           # Estructuras de datos (ProjectConfig, WarplanStore, PortInfo)
         ├── storage.rs          # Persistencia local en warplan.json
         ├── detector.rs         # Detección automática de stack y comando sugerido (prioriza make server)
+        ├── compose.rs          # Remapeo de puertos Docker Compose y servicios para logs por contenedor
         ├── process.rs          # Motor PTY multiplataforma, sonda Starting->Running y árbol de PIDs
         ├── terminals.rs        # Gestor de N sesiones PTY interactivas por proyecto
         ├── terminal_assist.rs  # Historial (SO + proyecto) y motor de autocompletado
@@ -184,9 +187,9 @@ services:
      git push origin v0.1.0
      ```
    - Compila y adjunta al Release los instalables para **macOS (Universal)**, **Linux (`.deb` / `.AppImage`)** y **Windows (`.msi` / `.exe`)**.
-2. **Actualización manual (mientras el repositorio es privado):**
+2. **Actualización manual:**
    - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
-3. **Actualizaciones automáticas in-app (cuando el repositorio sea público):**
+3. **Actualizaciones automáticas in-app (opcional):**
    - Tauri soporta `tauri-plugin-updater` junto con GitHub Releases y firma criptográfica (`TAURI_SIGNING_PRIVATE_KEY`) para descargar e instalar nuevas versiones automáticamente al abrir Warplan.
 
 ---

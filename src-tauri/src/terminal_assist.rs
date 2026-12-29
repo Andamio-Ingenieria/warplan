@@ -161,7 +161,7 @@ pub fn get_merged_history(
     let mut seen = HashSet::new();
     let mut result = Vec::new();
 
-    for entry in project_entries.into_iter().chain(os_entries.into_iter()) {
+    for entry in project_entries.into_iter().chain(os_entries) {
         if !filter.is_empty() && !entry.to_lowercase().contains(&filter) {
             continue;
         }

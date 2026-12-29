@@ -5,6 +5,7 @@ dist/
 
 # Artefactos de compilación Rust / Tauri
 src-tauri/target/
+src-tauri/gen/schemas/
 
 # Variables de entorno y sistema
 .env

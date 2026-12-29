@@ -217,7 +217,7 @@ struct ContainerLogsEvent {
 /// Terminales que acompañan al server:
 /// - extras con comando de inicio: se abren y se escribe el comando (con el mismo entorno del server);
 /// - una pestaña de logs por servicio de Docker Compose (`docker compose logs -f <servicio>`).
-// ponytail: si el server principal muere solo, estas siguen corriendo hasta "Detener".
+// Si el server principal muere solo, estas siguen corriendo hasta "Detener".
 fn start_companion_terminals(
     app: &AppHandle,
     state: &AppState,
@@ -256,12 +256,13 @@ fn start_companion_terminals(
         .iter()
         .map(|service| {
             let id = compose::container_log_id(&project.id, service);
+            let quoted_service = crate::wsl::shell_single_quote(service);
             // Reintenta: el contenedor puede no existir aún o reiniciarse
             open(
                 &id,
                 service,
                 &format!(
-                    "clear; while :; do docker compose logs -f --tail 200 --no-log-prefix {service}; sleep 2; done"
+                    "clear; while :; do docker compose logs -f --tail 200 --no-log-prefix {quoted_service}; sleep 2; done"
                 ),
             );
             SavedTerminalTab {
@@ -384,12 +385,12 @@ fn open_in_vscode(state: State<AppState>, project_ids: Vec<String>) -> Result<()
 }
 
 /// Agrega una carpeta o workspace a la línea de comandos de VS Code.
-/// URI remota explícita para WSL (como el launcher "Proyectos"): `code .` desde WSL a veces
+/// URI remota explícita para WSL: `code .` desde WSL a veces
 /// abre la carpeta como UNC local (file://wsl.localhost/...) y no aplica sus settings.
 #[cfg(windows)]
 fn push_vscode_target(cmd: &mut std::process::Command, uri_flag: &str, path: &str) {
     match crate::wsl::parse_wsl_path(path) {
-        // ponytail: solo escapa espacios; agregar percent-encoding completo si aparecen rutas con #, % o ?.
+        // Solo escapa espacios; agregar percent-encoding completo si aparecen rutas con #, % o ?.
         Some(wsl) => {
             cmd.arg(uri_flag).arg(format!(
                 "vscode-remote://wsl+{}{}",
@@ -404,8 +405,8 @@ fn push_vscode_target(cmd: &mut std::process::Command, uri_flag: &str, path: &st
 }
 
 /// Busca un `.code-workspace` en las carpetas del grupo y, si todas comparten padre, en él
-/// (caso misAbogados: el workspace con colores vive en la carpeta que agrupa back y front).
-// ponytail: gana el primero que aparece, sin validar que sus `folders` cubran todo el grupo.
+/// (útil cuando un workspace compartido vive en la carpeta que agrupa back y front).
+// Gana el primero que aparece, sin validar que sus `folders` cubran todo el grupo.
 fn find_code_workspace(dirs: &[PathBuf]) -> Option<PathBuf> {
     let parent = dirs
         .first()?
@@ -986,6 +987,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "stop_all" => {
                 let state = app.state::<AppState>();
+                let active_ids: Vec<String> = state
+                    .process_manager
+                    .active_projects_info()
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                for project_id in active_ids {
+                    stop_companion_terminals(app, &state, &project_id);
+                }
                 state.process_manager.stop_all();
             }
             "quit" => {

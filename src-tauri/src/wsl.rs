@@ -62,10 +62,10 @@ mod tests {
 
     #[test]
     fn parsea_rutas_wsl_localhost_y_wsl_dolar() {
-        let p1 = parse_wsl_path(r"\\wsl.localhost\Ubuntu-22.04\home\jpgonzalez\dev\firmapi")
+        let p1 = parse_wsl_path(r"\\wsl.localhost\Ubuntu-22.04\home\dev\projects\mi-app")
             .unwrap();
         assert_eq!(p1.distro, "Ubuntu-22.04");
-        assert_eq!(p1.linux_path, "/home/jpgonzalez/dev/firmapi");
+        assert_eq!(p1.linux_path, "/home/dev/projects/mi-app");
 
         let p2 = parse_wsl_path(r"\\WSL$\Debian\srv\app\").unwrap();
         assert_eq!(p2.distro, "Debian");
@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn retorna_none_para_rutas_locales_normales() {
-        assert!(parse_wsl_path(r"C:\Users\daniel\dev\app").is_none());
-        assert!(parse_wsl_path("/Users/daniel/Desktop/Personal/Warplan").is_none());
+        assert!(parse_wsl_path(r"C:\Users\dev\app").is_none());
+        assert!(parse_wsl_path("/Users/dev/projects/warplan").is_none());
     }
 }
