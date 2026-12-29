@@ -4,6 +4,8 @@ import { Radiation, X } from "lucide-react";
 interface StopAllModalProps {
   isOpen: boolean;
   activeCount: number;
+  /** Variante al cerrar Warplan: avisa que salir detiene los servidores */
+  exiting?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -14,6 +16,7 @@ interface StopAllModalProps {
 export function StopAllModal({
   isOpen,
   activeCount,
+  exiting = false,
   onCancel,
   onConfirm,
 }: StopAllModalProps) {
@@ -43,7 +46,7 @@ export function StopAllModal({
         <div className="flex items-center gap-2.5">
           <Radiation className="h-4 w-4 text-rose-600 dark:text-rose-400" />
           <h1 id="stop-all-modal-title" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            Apagar todos los servidores
+            {exiting ? "Hay servidores corriendo" : "Apagar todos los servidores"}
           </h1>
         </div>
         <button
@@ -62,6 +65,7 @@ export function StopAllModal({
           {activeCount}
         </span>{" "}
         servidor(es) activo(s) y sus contenedores asociados.
+        {exiting && " Se recomienda detenerlos antes de salir de Warplan."}
       </div>
 
       <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-zinc-800">
@@ -78,7 +82,7 @@ export function StopAllModal({
           onClick={onConfirm}
           className="rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-500 dark:bg-rose-500 dark:text-zinc-950 dark:hover:bg-rose-400"
         >
-          Apagar todo
+          {exiting ? "Detener todo y salir" : "Apagar todo"}
         </button>
       </div>
     </dialog>

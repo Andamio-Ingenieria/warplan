@@ -1,3 +1,4 @@
+pub mod compose;
 pub mod detector;
 pub mod models;
 pub mod ports;
@@ -26,10 +27,11 @@ use crate::models::{
 };
 use crate::ports::{
     find_external_port_occupant, find_next_available_port as find_next_free_port,
-    infer_effective_web_port, list_compose_published_ports, mark_port_conflicts,
+    find_wsl_port_occupant, scan_wsl_listeners, WslListener,
+    infer_effective_web_port, mark_port_conflicts,
     scan_project_ports,
 };
-use crate::process::{kill_process_tree, ProcessManager};
+use crate::process::{env_exports, kill_process_tree, ProcessManager};
 use crate::proxy::{bind_proxy_listener, serve_proxy_listener, ProxyState};
 use crate::storage::{
     add_edge, default_store_path, load_store, remove_edge, remove_project, save_store,
@@ -39,6 +41,7 @@ use crate::terminal_assist::{
     complete_input, default_history_path, get_merged_history, record_project_command,
 };
 use crate::terminals::TerminalManager;
+use crate::wsl::parse_wsl_path;
 
 /// Estado global compartido de Warplan en Tauri
 pub struct AppState {
@@ -190,42 +193,128 @@ fn start_project(
             .cloned()
             .ok_or_else(|| "Proyecto no encontrado".to_string())?
     };
+    // Puertos de Compose ocupados se remapean con un override propio (sin tocar el repo)
+    let override_dir = state
+        .store_path
+        .parent()
+        .map(|dir| dir.join("compose-overrides"))
+        .unwrap_or_default();
+    let compose = compose::prepare(&project, port_override, &override_dir);
     state
         .process_manager
-        .start_project(&app, &project, port_override)?;
-    run_extra_terminal_commands(&app, &state, &project_id, true);
+        .start_project(&app, &project, port_override, &compose.env)?;
+    start_companion_terminals(&app, &state, &project, &compose);
     Ok(())
 }
 
-/// Terminales extra con comando de inicio: al iniciar el proyecto se abren y se escribe
-/// el comando; al detenerlo se les manda Ctrl+C (la shell queda abierta con su log).
-// ponytail: si el server principal muere solo, las extras siguen corriendo hasta "Detener".
-fn run_extra_terminal_commands(app: &AppHandle, state: &AppState, project_id: &str, start: bool) {
-    let project = {
-        let store = state.store.lock().unwrap();
-        store.projects.iter().find(|p| p.id == project_id).cloned()
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ContainerLogsEvent {
+    project_id: String,
+    tabs: Vec<SavedTerminalTab>,
+}
+
+/// Terminales que acompañan al server:
+/// - extras con comando de inicio: se abren y se escribe el comando (con el mismo entorno del server);
+/// - una pestaña de logs por servicio de Docker Compose (`docker compose logs -f <servicio>`).
+// ponytail: si el server principal muere solo, estas siguen corriendo hasta "Detener".
+fn start_companion_terminals(
+    app: &AppHandle,
+    state: &AppState,
+    project: &ProjectConfig,
+    compose: &compose::ComposeStart,
+) {
+    // Los comandos se escriben en bash/zsh; la PowerShell nativa de Windows no aplica
+    let posix_shell = parse_wsl_path(&project.path).is_some() || cfg!(unix);
+    let open = |id: &str, title: &str, cmd: &str| {
+        let spawned = state.terminal_manager.spawn_terminal(
+            app,
+            project,
+            id.to_string(),
+            title.to_string(),
+            120,
+            30,
+        );
+        if spawned.is_ok() {
+            let _ = state.terminal_manager.write_input(id, &format!("{cmd}\r"));
+        }
     };
-    let Some(project) = project else { return };
+
     for tab in &project.extra_terminals {
         let Some(cmd) = tab.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
             continue;
         };
-        if start {
-            let spawned = state.terminal_manager.spawn_terminal(
-                app,
-                &project,
-                tab.id.clone(),
-                tab.title.clone(),
-                100,
-                24,
+        let env = if posix_shell { env_exports(&compose.env) } else { String::new() };
+        open(&tab.id, &tab.title, &format!("{env}{cmd}"));
+    }
+
+    if !posix_shell || compose.services.is_empty() {
+        return;
+    }
+    let tabs: Vec<SavedTerminalTab> = compose
+        .services
+        .iter()
+        .map(|service| {
+            let id = compose::container_log_id(&project.id, service);
+            // Reintenta: el contenedor puede no existir aún o reiniciarse
+            open(
+                &id,
+                service,
+                &format!(
+                    "clear; while :; do docker compose logs -f --tail 200 --no-log-prefix {service}; sleep 2; done"
+                ),
             );
-            if spawned.is_ok() {
-                let _ = state.terminal_manager.write_input(&tab.id, &format!("{cmd}\r"));
+            SavedTerminalTab {
+                id,
+                title: service.clone(),
+                command: None,
             }
-        } else {
-            let _ = state.terminal_manager.write_input(&tab.id, "\x03");
+        })
+        .collect();
+    let _ = app.emit(
+        "container-logs",
+        ContainerLogsEvent {
+            project_id: project.id.clone(),
+            tabs,
+        },
+    );
+}
+
+/// Al detener: Ctrl+C a las extras con comando (quedan abiertas con su log) y cierre de las
+/// pestañas de logs por contenedor.
+fn stop_companion_terminals(app: &AppHandle, state: &AppState, project_id: &str) {
+    let extras: Vec<String> = {
+        let store = state.store.lock().unwrap();
+        store
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| {
+                p.extra_terminals
+                    .iter()
+                    .filter(|t| t.command.as_deref().is_some_and(|c| !c.trim().is_empty()))
+                    .map(|t| t.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for id in extras {
+        let _ = state.terminal_manager.write_input(&id, "\x03");
+    }
+
+    let log_prefix = compose::container_log_id(project_id, "");
+    for session in state.terminal_manager.list_sessions(Some(project_id)) {
+        if session.id.starts_with(&log_prefix) {
+            state.terminal_manager.close_terminal(&session.id);
         }
     }
+    let _ = app.emit(
+        "container-logs",
+        ContainerLogsEvent {
+            project_id: project_id.to_string(),
+            tabs: Vec::new(),
+        },
+    );
 }
 
 #[tauri::command]
@@ -338,6 +427,16 @@ fn find_next_available_port(state: State<AppState>, base_port: u16) -> Option<u1
     let runtimes = state.process_manager.snapshot_runtimes(&ids);
 
     let mut reserved = HashSet::new();
+    // Lo que escucha dentro de WSL (Docker, servers de proyectos WSL) no se ve desde Windows
+    let distros: HashSet<String> = store
+        .projects
+        .iter()
+        .filter_map(|p| parse_wsl_path(&p.path))
+        .map(|w| w.distro)
+        .collect();
+    for distro in distros {
+        reserved.extend(compose::wsl_listening_ports(&distro).unwrap_or_default());
+    }
     for rt in runtimes {
         if matches!(rt.status, ProjectStatus::Running | ProjectStatus::Starting) {
             if let Some(p) = rt.effective_web_port {
@@ -358,8 +457,14 @@ fn stop_project(
     state: State<AppState>,
     project_id: String,
 ) -> Result<(), String> {
-    run_extra_terminal_commands(&app, &state, &project_id, false);
+    stop_companion_terminals(&app, &state, &project_id);
     state.process_manager.stop_project(&app, &project_id)
+}
+
+/// Sale de Warplan tras la confirmación del frontend (`ExitRequested` detiene los servidores)
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -372,7 +477,7 @@ fn stop_all_projects(app: AppHandle, state: State<AppState>) -> Result<(), Strin
         .collect();
 
     for project_id in active_ids {
-        run_extra_terminal_commands(&app, &state, &project_id, false);
+        stop_companion_terminals(&app, &state, &project_id);
         let _ = state.process_manager.stop_project(&app, &project_id);
     }
     Ok(())
@@ -484,16 +589,16 @@ fn check_project_port_conflicts(
         .filter_map(|(_, pid)| pid)
         .collect();
 
-    let mut ports_to_check = list_compose_published_ports(&project.path);
-    if let Some(web_port) = project.web_port {
-        if !ports_to_check.contains(&web_port) {
-            ports_to_check.push(web_port);
-        }
-    }
-
-    ports_to_check
+    // Solo el puerto web pide confirmación: los demás puertos de Compose (Postgres, Redis...)
+    // se remapean automáticamente al iniciar (ver `compose::prepare`)
+    let wsl = parse_wsl_path(&project.path);
+    project
+        .web_port
         .into_iter()
-        .filter_map(|port| find_external_port_occupant(port, &managed_pids))
+        .filter_map(|port| match &wsl {
+            Some(wsl) => find_wsl_port_occupant(&wsl.distro, port),
+            None => find_external_port_occupant(port, &managed_pids),
+        })
         .collect()
 }
 
@@ -501,10 +606,19 @@ fn check_project_port_conflicts(
 fn kill_external_port_occupant(
     pid: Option<u32>,
     docker_container: Option<String>,
+    wsl_distro: Option<String>,
 ) -> Result<(), String> {
     // Si pertenece a un contenedor Docker, detenemos solo ese contenedor (no el daemon de Docker)
     if let Some(container) = docker_container {
-        let output = crate::wsl::hidden_command("docker")
+        let mut cmd = match &wsl_distro {
+            Some(distro) => {
+                let mut c = crate::wsl::hidden_command("wsl.exe");
+                c.args(["-d", distro, "--", "docker"]);
+                c
+            }
+            None => crate::wsl::hidden_command("docker"),
+        };
+        let output = cmd
             .args(["stop", &container])
             .output()
             .map_err(|e| format!("Error deteniendo contenedor {container}: {e}"))?;
@@ -543,10 +657,22 @@ fn spawn_port_monitor(app: AppHandle) {
             // Escaneo bloqueante en pool dedicado de Tokio para no frenar el runtime
             let projects_for_infer = projects_snapshot.clone();
             let mut ports_by_project = tokio::task::spawn_blocking(move || {
+                // Un escaneo de WSL por distro con proyectos activos (no uno por proyecto)
+                let wsl_listeners: HashMap<String, Vec<WslListener>> = active
+                    .iter()
+                    .filter_map(|(id, _)| projects_snapshot.iter().find(|p| &p.id == id))
+                    .filter_map(|p| parse_wsl_path(&p.path).map(|w| w.distro))
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .map(|distro| {
+                        let listeners = scan_wsl_listeners(&distro);
+                        (distro, listeners)
+                    })
+                    .collect();
                 let mut result = HashMap::new();
                 for (project_id, pid) in active {
                     if let Some(proj) = projects_snapshot.iter().find(|p| p.id == project_id) {
-                        let scanned = scan_project_ports(proj, pid);
+                        let scanned = scan_project_ports(proj, pid, &wsl_listeners);
                         result.insert(project_id, scanned);
                     }
                 }
@@ -864,9 +990,14 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "quit" => {
                 let state = app.state::<AppState>();
-                state.process_manager.stop_all();
-                state.terminal_manager.close_all();
-                app.exit(0);
+                if state.process_manager.active_projects_info().is_empty() {
+                    app.exit(0);
+                } else if let Some(window) = app.get_webview_window("main") {
+                    // Con servidores activos, la confirmación la muestra el frontend
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.emit("exit-requested", ());
+                }
             }
             _ => {}
         });
@@ -941,7 +1072,18 @@ pub fn run() {
             get_shell_history,
             record_terminal_command,
             complete_terminal_input,
+            quit_app,
         ])
+        .on_window_event(|window, event| {
+            // Con servidores activos, avisar antes de cerrar (salir los detiene a todos)
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.process_manager.active_projects_info().is_empty() {
+                    api.prevent_close();
+                    let _ = window.emit("exit-requested", ());
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = setup_tray(&handle);

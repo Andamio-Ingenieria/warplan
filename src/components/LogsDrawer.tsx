@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Eraser, Plus, RotateCw, Terminal, X } from "lucide-react";
+import { Box, Eraser, Plus, RotateCw, Terminal, X } from "lucide-react";
 import type { ProjectConfig, ProjectRuntime, SavedTerminalTab, ThemeMode } from "../types";
 import { InteractiveTerminal } from "./InteractiveTerminal";
 
@@ -11,6 +11,8 @@ interface LogsDrawerProps {
   logsBuffer: string;
   activeTabId: string;
   extraTerminals: SavedTerminalTab[];
+  /** Una pestaña de logs por servicio de Docker Compose (solo mientras el proyecto corre) */
+  containerTabs: SavedTerminalTab[];
   terminalBuffers: Record<string, string>;
   aliveTerminals: Record<string, boolean>;
   theme: ThemeMode;
@@ -50,6 +52,7 @@ export function LogsDrawer({
   logsBuffer,
   activeTabId,
   extraTerminals,
+  containerTabs,
   terminalBuffers,
   aliveTerminals,
   theme,
@@ -74,8 +77,11 @@ export function LogsDrawer({
 
   const isLogsTab = activeTabId === "logs";
   const activeShellTab = !isLogsTab
-    ? extraTerminals.find((t) => t.id === activeTabId) ?? null
+    ? extraTerminals.find((t) => t.id === activeTabId) ??
+      containerTabs.find((t) => t.id === activeTabId) ??
+      null
     : null;
+  const isExtraTab = !!activeShellTab && extraTerminals.some((t) => t.id === activeShellTab.id);
 
   // Inicializar instancia de xterm de solo lectura para la pestaña Logs
   useEffect(() => {
@@ -202,6 +208,23 @@ export function LogsDrawer({
             )}
           </button>
 
+          {containerTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onSelectTab(tab.id)}
+              title={`Logs del contenedor ${tab.title}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-mono text-xs transition-colors ${
+                activeTabId === tab.id
+                  ? "bg-sky-500/15 font-medium text-sky-700 dark:text-sky-300"
+                  : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              }`}
+            >
+              <Box className="h-3 w-3 opacity-75" />
+              {tab.title}
+            </button>
+          ))}
+
           {extraTerminals.map((tab) => {
             const isActive = activeTabId === tab.id;
             const isAlive = aliveTerminals[tab.id] ?? false;
@@ -294,22 +317,24 @@ export function LogsDrawer({
             activeShellTab && (
               <>
                 {/* No controlado: se guarda al salir del campo o con Enter */}
-                <input
-                  key={activeShellTab.id}
-                  type="text"
-                  defaultValue={activeShellTab.command ?? ""}
-                  placeholder="comando al iniciar (opcional)"
-                  title="Se ejecuta en esta terminal al iniciar el proyecto y recibe Ctrl+C al detenerlo"
-                  onBlur={(e) => {
-                    if (e.target.value.trim() !== (activeShellTab.command ?? "")) {
-                      onSetTerminalCommand(project.id, activeShellTab.id, e.target.value);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                  className="w-64 rounded-md border border-zinc-300 bg-white px-2 py-1 font-mono text-xs text-zinc-800 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
-                />
+                {isExtraTab && (
+                  <input
+                    key={activeShellTab.id}
+                    type="text"
+                    defaultValue={activeShellTab.command ?? ""}
+                    placeholder="comando al iniciar (opcional)"
+                    title="Se ejecuta en esta terminal al iniciar el proyecto y recibe Ctrl+C al detenerlo"
+                    onBlur={(e) => {
+                      if (e.target.value.trim() !== (activeShellTab.command ?? "")) {
+                        onSetTerminalCommand(project.id, activeShellTab.id, e.target.value);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                    className="w-64 rounded-md border border-zinc-300 bg-white px-2 py-1 font-mono text-xs text-zinc-800 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => onClearTerminal(activeShellTab.id)}

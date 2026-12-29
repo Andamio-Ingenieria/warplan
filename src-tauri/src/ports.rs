@@ -31,8 +31,29 @@ struct DockerPublisher {
 }
 
 /// Escanea todos los puertos locales (árbol de PIDs) y Docker Compose de un proyecto
-pub fn scan_project_ports(project: &ProjectConfig, root_pid: Option<u32>) -> Vec<PortInfo> {
+pub fn scan_project_ports(
+    project: &ProjectConfig,
+    root_pid: Option<u32>,
+    wsl_listeners: &HashMap<String, Vec<WslListener>>,
+) -> Vec<PortInfo> {
     let mut found: BTreeMap<u16, PortInfo> = BTreeMap::new();
+
+    // 0. Proyectos en WSL: sus procesos (Rails, Django, Node...) escuchan dentro de WSL y no
+    //    aparecen en el árbol de procesos de Windows; se asignan por carpeta de trabajo
+    if let Some(wsl) = parse_wsl_path(&project.path) {
+        let root = wsl.linux_path.trim_end_matches('/');
+        for listener in wsl_listeners.get(&wsl.distro).into_iter().flatten() {
+            let inside = listener.cwd == root || listener.cwd.starts_with(&format!("{root}/"));
+            if inside {
+                found.entry(listener.port).or_insert(PortInfo {
+                    port: listener.port,
+                    service: listener.process.clone(),
+                    source: PortSource::Local,
+                    conflict: false,
+                });
+            }
+        }
+    }
 
     // 1. Puertos de procesos locales descendientes del PID raíz
     if let Some(pid) = root_pid {
@@ -134,6 +155,121 @@ pub fn find_external_port_occupant(
         process_name,
         docker_container,
         restart_policy,
+        wsl_distro: None,
+    })
+}
+
+/// Puerto en escucha dentro de WSL con su proceso y carpeta de trabajo
+#[derive(Debug, Clone, PartialEq)]
+pub struct WslListener {
+    pub port: u16,
+    pub process: String,
+    pub cwd: String,
+}
+
+/// Lista lo que escucha dentro de una distro de WSL (`ss -Hltnp` + `/proc/<pid>/cwd`).
+/// Solo ve procesos del usuario de WSL (Docker y servicios del sistema van por otro lado).
+pub fn scan_wsl_listeners(distro: &str) -> Vec<WslListener> {
+    let wsl = |args: &[String]| {
+        hidden_command("wsl.exe")
+            .args(["-d", distro, "--"])
+            .args(args)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let Some(ss) = wsl(&["ss".into(), "-Hltnp".into()]) else {
+        return Vec::new();
+    };
+    let sockets = parse_ss_listeners(&ss);
+    if sockets.is_empty() {
+        return Vec::new();
+    }
+
+    let pids: HashSet<u32> = sockets.iter().map(|(_, _, pid)| *pid).collect();
+    let mut stat_args = vec!["stat".to_string(), "-c".to_string(), "%N".to_string()];
+    stat_args.extend(pids.iter().map(|pid| format!("/proc/{pid}/cwd")));
+    let cwds = parse_proc_cwds(&wsl(&stat_args).unwrap_or_default());
+
+    let mut seen = HashSet::new();
+    sockets
+        .into_iter()
+        .filter(|(port, _, _)| seen.insert(*port))
+        .filter_map(|(port, process, pid)| {
+            Some(WslListener {
+                port,
+                process,
+                cwd: cwds.get(&pid)?.clone(),
+            })
+        })
+        .collect()
+}
+
+/// `LISTEN 0 5 0.0.0.0:3000 0.0.0.0:* users:(("ruby",pid=123,fd=5))` -> (3000, "ruby", 123)
+fn parse_ss_listeners(raw: &str) -> Vec<(u16, String, u32)> {
+    raw.lines()
+        .filter_map(|line| {
+            let port = line.split_whitespace().nth(3)?.rsplit(':').next()?.parse().ok()?;
+            let users = line.split_once("users:((\"")?.1;
+            let name = users.split('"').next()?.to_string();
+            let pid = users.split_once("pid=")?.1.split(|c: char| !c.is_ascii_digit()).next()?;
+            Some((port, name, pid.parse().ok()?))
+        })
+        .collect()
+}
+
+/// `'/proc/123/cwd' -> '/home/x/app'` -> {123: "/home/x/app"}
+fn parse_proc_cwds(raw: &str) -> HashMap<u32, String> {
+    raw.lines()
+        .filter_map(|line| {
+            let (link, target) = line.split_once(" -> ")?;
+            let pid = link.trim_matches('\'').strip_prefix("/proc/")?.strip_suffix("/cwd")?;
+            Some((pid.parse().ok()?, target.trim_matches('\'').to_string()))
+        })
+        .collect()
+}
+
+/// Ocupante de un puerto dentro de WSL: ahí escuchan Docker y los servers de proyectos WSL,
+/// que no aparecen en los sockets de Windows (y `docker` no existe del lado Windows).
+pub fn find_wsl_port_occupant(distro: &str, port: u16) -> Option<ExternalPortOccupant> {
+    let wsl = |args: &[&str]| {
+        hidden_command("wsl.exe")
+            .args(["-d", distro, "--"])
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let listening = wsl(&["ss", "-Hltnp", &format!("sport = :{port}")])?;
+    let line = listening.lines().find(|l| !l.trim().is_empty())?;
+    let docker_container = wsl(&[
+        "docker",
+        "ps",
+        "--filter",
+        &format!("publish={port}"),
+        "--format",
+        "{{.Names}}",
+    ])
+    .and_then(|out| out.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string));
+    // `users:(("puma",pid=123,fd=5))` solo aparece si el proceso es del mismo usuario
+    let process_name = match &docker_container {
+        Some(_) => "docker".to_string(),
+        None => line
+            .split("((\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("proceso en WSL")
+            .to_string(),
+    };
+
+    Some(ExternalPortOccupant {
+        port,
+        pid: None,
+        process_name,
+        docker_container,
+        restart_policy: None,
+        wsl_distro: Some(distro.to_string()),
     })
 }
 
@@ -228,13 +364,20 @@ fn extract_port_from_error_line(line: &str) -> Option<u16> {
 
 /// Resuelve los puertos de host fijos declarados en `docker compose config --format json`
 pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
+    compose_config_json(project_path)
+        .map(|raw| parse_compose_config_ports(&raw))
+        .unwrap_or_default()
+}
+
+/// Ejecuta `docker compose config --format json` en la carpeta del proyecto (o dentro de WSL)
+pub fn compose_config_json(project_path: &str) -> Option<String> {
     let dir = Path::new(project_path);
     let is_wsl = parse_wsl_path(project_path).is_some();
     if !is_wsl && !has_compose_file(dir) {
-        return Vec::new();
+        return None;
     }
 
-    let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
+    let output = if let Some(wsl) = parse_wsl_path(project_path) {
         hidden_command("wsl.exe")
             .args([
                 "-d",
@@ -254,17 +397,13 @@ pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
             .args(["compose", "config", "--format", "json"])
             .current_dir(dir)
             .output()
-    };
-
-    let Ok(output) = output_res else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
     }
+    .ok()?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_compose_config_ports(&stdout)
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 /// Parsea `docker compose config --format json` extrayendo solo puertos de host fijos (omite efímeros)
@@ -434,7 +573,7 @@ pub fn find_next_available_port(base_port: u16, reserved_ports: &HashSet<u16>) -
     None
 }
 
-fn is_port_free(port: u16) -> bool {
+pub fn is_port_free(port: u16) -> bool {
     let v4_ok = TcpListener::bind(("127.0.0.1", port)).is_ok();
     if !v4_ok {
         return false;
@@ -448,7 +587,7 @@ fn is_port_free(port: u16) -> bool {
 }
 
 /// Ejecuta `docker compose ps --format json` en la carpeta del proyecto (o dentro de WSL)
-fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
+pub fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
     let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
         hidden_command("wsl.exe")
             .args([
@@ -460,13 +599,17 @@ fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
                 "docker",
                 "compose",
                 "ps",
+                "-a",
+                "--status",
+                "running",
                 "--format",
                 "json",
             ])
             .output()
     } else {
+        // `-a --status running`: incluye contenedores one-off de `docker compose run`
         hidden_command("docker")
-            .args(["compose", "ps", "--format", "json"])
+            .args(["compose", "ps", "-a", "--status", "running", "--format", "json"])
             .current_dir(dir)
             .output()
     };
@@ -533,6 +676,48 @@ pub fn parse_docker_compose_ps_json(raw: &str) -> Vec<PortInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parsea_listeners_de_wsl_con_pid_y_cwd() {
+        let ss = "LISTEN 0 1024 0.0.0.0:3000 0.0.0.0:* users:((\"ruby\",pid=123,fd=5))\n\
+                  LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*\n\
+                  LISTEN 0 511 [::]:8080 [::]:* users:((\"node\",pid=77,fd=20),(\"node\",pid=78,fd=20))\n";
+        assert_eq!(
+            parse_ss_listeners(ss),
+            vec![(3000, "ruby".to_string(), 123), (8080, "node".to_string(), 77)]
+        );
+
+        let stat = "'/proc/123/cwd' -> '/home/jp/dev/app'\n'/proc/1/cwd'\n";
+        let cwds = parse_proc_cwds(stat);
+        assert_eq!(cwds.get(&123).map(String::as_str), Some("/home/jp/dev/app"));
+        assert_eq!(cwds.len(), 1);
+    }
+
+    #[test]
+    fn asigna_puertos_de_wsl_por_carpeta_del_proyecto() {
+        let project = ProjectConfig {
+            id: "p".into(),
+            name: "App".into(),
+            slug: "app".into(),
+            path: r"\\wsl.localhost\Ubuntu\home\jp\dev\app".into(),
+            command: "x".into(),
+            build_command: None,
+            web_port: Some(3000),
+            stack: Vec::new(),
+            position: crate::models::Position { x: 0.0, y: 0.0 },
+            extra_terminals: Vec::new(),
+        };
+        let listeners = HashMap::from([(
+            "Ubuntu".to_string(),
+            vec![
+                WslListener { port: 3000, process: "ruby".into(), cwd: "/home/jp/dev/app".into() },
+                WslListener { port: 3035, process: "node".into(), cwd: "/home/jp/dev/app/client".into() },
+                WslListener { port: 4000, process: "ruby".into(), cwd: "/home/jp/dev/app-otro".into() },
+            ],
+        )]);
+        let ports: Vec<u16> = scan_project_ports(&project, None, &listeners).iter().map(|p| p.port).collect();
+        assert_eq!(ports, vec![3000, 3035]);
+    }
 
     #[test]
     fn parsea_ndjson_de_docker_compose_ps() {

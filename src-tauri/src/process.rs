@@ -92,6 +92,7 @@ impl ProcessManager {
         app: &AppHandle,
         project: &ProjectConfig,
         port_override: Option<u16>,
+        extra_env: &[(String, String)],
     ) -> Result<(), String> {
         {
             let procs = self.processes.lock().unwrap();
@@ -122,7 +123,7 @@ impl ProcessManager {
             })
             .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
 
-        let cmd = build_shell_command(&effective_command, &project.path, project_dir, port_override);
+        let cmd = build_shell_command(&effective_command, &project.path, project_dir, port_override, extra_env);
         let mut child = pair
             .slave
             .spawn_command(cmd)
@@ -326,7 +327,7 @@ impl ProcessManager {
             })
             .map_err(|e| format!("No se pudo abrir PTY: {e}"))?;
 
-        let cmd = build_shell_command(&build_cmd, &project.path, project_dir, None);
+        let cmd = build_shell_command(&build_cmd, &project.path, project_dir, None, &[]);
         let mut child = pair
             .slave
             .spawn_command(cmd)
@@ -426,7 +427,7 @@ impl ProcessManager {
                                     chunk: "\r\n\x1b[33m[Warplan Build] Limpiando contenedores auxiliares del build...\x1b[0m\r\n".to_string(),
                                 },
                             );
-                            run_docker_compose_down(&project_path_wait);
+                            run_docker_compose_stop(&project_path_wait);
                         }
                         let _ = app_wait.emit(
                             "project-log",
@@ -499,7 +500,7 @@ impl ProcessManager {
 
             // Si el proyecto usa Docker Compose (directo o vía make server), bajamos los contenedores
             if !is_build && uses_docker_compose(&project_path, &command) {
-                run_docker_compose_down(&project_path);
+                run_docker_compose_stop(&project_path);
             }
 
             let stopped = ProjectRuntime::stopped(id_owned);
@@ -534,7 +535,7 @@ impl ProcessManager {
                 kill_process_tree(root);
             }
             if !is_build && uses_docker_compose(&path, &cmd) {
-                run_docker_compose_down(&path);
+                run_docker_compose_stop(&path);
             }
         }
     }
@@ -569,8 +570,10 @@ fn is_local_port_reachable(port: u16) -> bool {
     TcpStream::connect_timeout(&v6, timeout).is_ok()
 }
 
-/// Ejecuta `docker compose down` en local o dentro de WSL si la ruta pertenece a WSL
-fn run_docker_compose_down(project_path: &str) {
+/// Ejecuta `docker compose stop` en local o dentro de WSL si la ruta pertenece a WSL.
+/// `stop` y no `down`: `down` borra los contenedores y con ellos los volúmenes anónimos
+/// (ej. un Postgres con el volumen montado en una ruta incorrecta pierde la base).
+fn run_docker_compose_stop(project_path: &str) {
     if let Some(wsl) = parse_wsl_path(project_path) {
         let _ = crate::wsl::hidden_command("wsl.exe")
             .args([
@@ -581,12 +584,12 @@ fn run_docker_compose_down(project_path: &str) {
                 "--",
                 "docker",
                 "compose",
-                "down",
+                "stop",
             ])
             .output();
     } else {
         let _ = crate::wsl::hidden_command("docker")
-            .args(["compose", "down"])
+            .args(["compose", "stop"])
             .current_dir(project_path)
             .output();
     }
@@ -595,6 +598,9 @@ fn run_docker_compose_down(project_path: &str) {
 /// Adapta comandos comunes cuando el usuario elige iniciar en un puerto alternativo
 pub fn apply_port_override(command: &str, port: u16) -> String {
     let trimmed = command.trim();
+    if let Some(replaced) = replace_explicit_port(trimmed, port) {
+        return replaced;
+    }
     let lower = trimmed.to_lowercase();
 
     if (lower.contains("rails s") || lower.contains("rails server"))
@@ -615,19 +621,52 @@ pub fn apply_port_override(command: &str, port: u16) -> String {
     trimmed.to_string()
 }
 
+/// Reemplaza un puerto explícito del comando (`-p N`, `--port N`, `--port=N`, o el
+/// `[host:]N` de `runserver`); si no lo hubiera, el puerto alternativo no se aplicaría.
+// ponytail: toca cualquier `-p <número>` de la cadena (ej. `ssh -p 22`), no solo el del server.
+fn replace_explicit_port(command: &str, port: u16) -> Option<String> {
+    let is_port = |t: &str| t.parse::<u16>().is_ok();
+    let mut tokens: Vec<String> = command.split(' ').map(str::to_string).collect();
+    let mut replaced = false;
+    for i in 0..tokens.len() {
+        let prev = if i > 0 { tokens[i - 1].as_str() } else { "" };
+        let next = if (prev == "-p" || prev == "--port") && is_port(&tokens[i]) {
+            Some(port.to_string())
+        } else if tokens[i].strip_prefix("--port=").is_some_and(is_port) {
+            Some(format!("--port={port}"))
+        } else if prev == "runserver" {
+            match tokens[i].rsplit_once(':') {
+                Some((host, p)) if is_port(p) => Some(format!("{host}:{port}")),
+                None if is_port(&tokens[i]) => Some(port.to_string()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            tokens[i] = next;
+            replaced = true;
+        }
+    }
+    replaced.then(|| tokens.join(" "))
+}
+
 /// Construye el comando usando la shell del sistema (o `wsl.exe` en rutas UNC de WSL en Windows)
 fn build_shell_command(
     command: &str,
     raw_path: &str,
     working_dir: &Path,
     port_override: Option<u16>,
+    extra_env: &[(String, String)],
 ) -> CommandBuilder {
     if let Some(wsl) = parse_wsl_path(raw_path) {
-        let full_cmd = if let Some(port) = port_override {
-            format!("export PORT={port} APP_PORT={port} VITE_PORT={port} WEB_PORT={port}; {command}")
-        } else {
-            command.to_string()
-        };
+        let mut full_cmd = env_exports(extra_env);
+        if let Some(port) = port_override {
+            full_cmd.push_str(&format!(
+                "export PORT={port} APP_PORT={port} VITE_PORT={port} WEB_PORT={port}; "
+            ));
+        }
+        full_cmd.push_str(command);
         let mut cmd = CommandBuilder::new("wsl.exe");
         cmd.args([
             "-d",
@@ -651,6 +690,9 @@ fn build_shell_command(
         cmd.args(["-ilc", command]);
         cmd.cwd(working_dir);
         cmd.env("TERM", "xterm-256color");
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
         if let Some(port) = port_override {
             let port_str = port.to_string();
             cmd.env("PORT", &port_str);
@@ -666,6 +708,9 @@ fn build_shell_command(
         let mut cmd = CommandBuilder::new("cmd.exe");
         cmd.args(["/C", command]);
         cmd.cwd(working_dir);
+        for (key, value) in extra_env {
+            cmd.env(key, value);
+        }
         if let Some(port) = port_override {
             let port_str = port.to_string();
             cmd.env("PORT", &port_str);
@@ -675,6 +720,13 @@ fn build_shell_command(
         }
         cmd
     }
+}
+
+/// `export K='v'; ...` para anteponer a un comando de bash (WSL)
+pub fn env_exports(env: &[(String, String)]) -> String {
+    env.iter()
+        .map(|(key, value)| format!("export {key}={}; ", shell_single_quote(value)))
+        .collect()
 }
 
 /// Recorre y termina un PID raíz y todos sus procesos descendientes
@@ -757,6 +809,26 @@ mod tests {
             "python manage.py runserver 0.0.0.0:8001"
         );
         assert_eq!(apply_port_override("make server", 3001), "make server");
+        // Puertos explícitos se reemplazan en vez de quedar fijos
+        assert_eq!(
+            apply_port_override("docker compose up -d && bin/rails server -b 0.0.0.0 -p 3000", 3001),
+            "docker compose up -d && bin/rails server -b 0.0.0.0 -p 3001"
+        );
+        assert_eq!(
+            apply_port_override("npm run serve -- --port 3000", 3002),
+            "npm run serve -- --port 3002"
+        );
+        assert_eq!(apply_port_override("vite --port=5173", 5174), "vite --port=5174");
+        assert_eq!(
+            apply_port_override("python manage.py runserver 0.0.0.0:8000", 8001),
+            "python manage.py runserver 0.0.0.0:8001"
+        );
+        assert_eq!(
+            apply_port_override("./manage.py runserver 8000", 8001),
+            "./manage.py runserver 8001"
+        );
+        // `-p` sin número (ej. nombre de proyecto de compose) no se toca
+        assert_eq!(apply_port_override("docker compose -p web up", 3001), "docker compose -p web up");
     }
 
     #[test]

@@ -87,6 +87,8 @@ export interface ExternalPortOccupant {
   processName: string;
   dockerContainer: string | null;
   restartPolicy?: string | null;
+  /** Distro de WSL donde vive el ocupante */
+  wslDistro?: string | null;
 }
 
 export interface PortConflictDetectedEvent {
@@ -107,6 +109,12 @@ export interface TerminalOutputEvent {
   projectId: string;
   seq: number;
   chunk: string;
+}
+
+/** Pestañas de logs por servicio de Docker Compose de un proyecto (vacío al detenerlo) */
+export interface ContainerLogsEvent {
+  projectId: string;
+  tabs: SavedTerminalTab[];
 }
 
 export interface TerminalExitEvent {

@@ -23,16 +23,19 @@
 - **Ejecución y control grupal (`portable-pty` + `xterm.js`):**
   - Inicia o detiene cualquier servidor (`make server`, `docker compose up`, `npm run dev`, `rails s`, etc.) con pseudo-terminal real y logs ANSI en tiempo real.
   - **Control en conjunto:** Conecta proyectos entre sí (por ejemplo, Frontend ↔ API) para iniciarlos o detenerlos en grupo; elimina cualquier conexión con un clic en el botón `×`.
+  - **Detener sin perder datos:** los proyectos Docker Compose se detienen con `docker compose stop` (no `down`), así los contenedores y sus volúmenes se conservan.
   - **Apagar todo:** Botón nuclear en la barra superior con diálogo de confirmación para detener todos los servidores activos y sus contenedores.
 - **Terminales extras interactivas por proyecto:**
   - Abre `n` pestañas `Shell` persistentes por proyecto (independientes del servidor y build) desde la tarjeta o el panel inferior redimensionable, con renombrado por doble clic.
   - **Editor de comandos multilínea (estilo Warp):** Permite editar libremente con mouse/teclado y pegar bloques multilínea antes de enviar (`Enter` envía, `Shift+Enter` inserta salto de línea), además de `Ctrl+C` (`^C`) para interrumpir procesos.
   - **Historial y autocompletado:** Combina el historial de la shell del sistema (`.zsh_history`, `.bash_history`, PowerShell) con historial propio por proyecto (`↑/↓` y búsqueda incremental `Ctrl+R`), ghost text inline y autocompletado con `Tab` para rutas en el `cwd` activo, scripts de `package.json`/`Makefile` y binarios en `$PATH`.
   - **Modo Directo (Raw PTY):** Alterna automáticamente al detectar aplicaciones de pantalla completa (`vim`, `htop`, `less`) o de forma manual desde el editor.
+  - **Logs por contenedor:** en proyectos Docker Compose, cada servicio (`app`, `postgres`, `redis`...) tiene su propia pestaña con `docker compose logs -f` mientras el proyecto corre.
   - **Comando de inicio por terminal:** Cada pestaña puede guardar un comando (ej. `bundle exec sidekiq`, `yarn build --watch`) que se ejecuta al iniciar el proyecto y recibe `Ctrl+C` al detenerlo, para levantar el stack completo con un clic y con un log por proceso.
 - **Radar de puertos y protección contra conflictos:**
   - Detecta puertos ocupados en tiempo real tanto por procesos locales (`sysinfo` + `netstat2`) como por Docker (`docker compose ps --format json`).
   - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo o **levantar en el siguiente puerto libre** (ej. `:3000` → `:3001`) antes de arrancar.
+  - **Puertos de Docker Compose sin tocar el repo:** si un puerto publicado (ej. Postgres `5432`) está ocupado por otro proyecto o proceso, Warplan lo remapea al siguiente libre con un override propio (`COMPOSE_FILE`) y exporta `PGPORT`/`REDIS_URL` para las apps que corren fuera de Docker.
   - Muestra la transición real de arranque (`Starting` → `Running`) con animación progresiva rojo → ámbar → verde hasta que el servidor responde.
 - **Compatibilidad Windows + WSL:**
   - Reconoce carpetas dentro de WSL (`\\wsl.localhost\<distro>\...` y `\\wsl$\<distro>\...`) y ejecuta comandos y Docker Compose directamente vía `wsl.exe` usando el entorno Linux real (`npm`, `nvm`, `make`, `docker`).

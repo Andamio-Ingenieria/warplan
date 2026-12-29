@@ -44,7 +44,9 @@ import type {
   ProjectConfig,
   ProjectLogEvent,
   ProjectRuntime,
+  SavedTerminalTab,
   TerminalExitEvent,
+  ContainerLogsEvent,
   TerminalOutputEvent,
   TerminalSessionInfo,
   ThemeMode,
@@ -87,6 +89,9 @@ export function App() {
   const [logsByProject, setLogsByProject] = useState<Record<string, string>>({});
   const [activeTabByProject, setActiveTabByProject] = useState<Record<string, string>>({});
   const [terminalBuffers, setTerminalBuffers] = useState<Record<string, string>>({});
+  const [containerTabsByProject, setContainerTabsByProject] = useState<
+    Record<string, SavedTerminalTab[]>
+  >({});
   const [aliveTerminals, setAliveTerminals] = useState<Record<string, boolean>>({});
   const lastTerminalSeqRef = useRef<Record<string, number>>({});
   const [nodes, setNodes] = useState<WarplanNode[]>([]);
@@ -94,6 +99,7 @@ export function App() {
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [pendingBuildProject, setPendingBuildProject] = useState<ProjectConfig | null>(null);
   const [damagedIds, setDamagedIds] = useState<Record<string, boolean>>({});
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
@@ -600,6 +606,23 @@ export function App() {
               [terminalId]: combined.length > 200_000 ? combined.slice(-160_000) : combined,
             };
           });
+        }),
+      );
+
+      registerUnlisten(
+        await listen("exit-requested", () => setExitConfirmOpen(true)),
+      );
+
+      registerUnlisten(
+        await listen<ContainerLogsEvent>("container-logs", (event) => {
+          const { projectId, tabs } = event.payload;
+          setContainerTabsByProject((prev) => ({ ...prev, [projectId]: tabs }));
+          // Si la pestaña activa era de un contenedor que ya no existe, volver a Logs
+          if (tabs.length === 0) {
+            setActiveTabByProject((prev) =>
+              prev[projectId]?.startsWith("logs:") ? { ...prev, [projectId]: "logs" } : prev,
+            );
+          }
         }),
       );
 
@@ -1226,6 +1249,7 @@ export function App() {
         logsBuffer={selectedProject ? logsByProject[selectedProject.id] ?? "" : ""}
         activeTabId={selectedProject ? activeTabByProject[selectedProject.id] ?? "logs" : "logs"}
         extraTerminals={selectedProject?.extraTerminals ?? []}
+        containerTabs={selectedProject ? containerTabsByProject[selectedProject.id] ?? [] : []}
         terminalBuffers={terminalBuffers}
         aliveTerminals={aliveTerminals}
         theme={activeTheme}
@@ -1302,6 +1326,7 @@ export function App() {
                 await invoke("kill_external_port_occupant", {
                   pid: conflict.externalOccupant.pid,
                   dockerContainer: conflict.externalOccupant.dockerContainer,
+                  wslDistro: conflict.externalOccupant.wslDistro ?? null,
                 });
               }
             } catch (err) {
@@ -1311,6 +1336,18 @@ export function App() {
               void runStartGroup(conflict.target.id, conflict.groupIds);
             }, 1200);
           })();
+        }}
+      />
+
+      {/* Aviso al cerrar Warplan con servidores corriendo */}
+      <StopAllModal
+        isOpen={exitConfirmOpen}
+        activeCount={activeCount}
+        exiting
+        onCancel={() => setExitConfirmOpen(false)}
+        onConfirm={() => {
+          setExitConfirmOpen(false);
+          void invoke("quit_app");
         }}
       />
 

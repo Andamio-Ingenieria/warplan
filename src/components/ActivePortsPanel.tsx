@@ -73,6 +73,11 @@ export function ActivePortsPanel({
                       >
                         :{item.port}
                       </span>
+                      {item.isApp && (
+                        <span className="shrink-0 rounded bg-emerald-500/15 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                          app
+                        </span>
+                      )}
                       <span className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                         {item.service}
                       </span>
