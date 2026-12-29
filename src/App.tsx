@@ -99,6 +99,7 @@ export function App() {
   const [selectedLogsId, setSelectedLogsId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [pendingBuildProject, setPendingBuildProject] = useState<ProjectConfig | null>(null);
   const [damagedIds, setDamagedIds] = useState<Record<string, boolean>>({});
   const [editingProject, setEditingProject] = useState<ProjectConfig | null>(null);
@@ -606,6 +607,10 @@ export function App() {
             };
           });
         }),
+      );
+
+      registerUnlisten(
+        await listen("exit-requested", () => setExitConfirmOpen(true)),
       );
 
       registerUnlisten(
@@ -1331,6 +1336,18 @@ export function App() {
               void runStartGroup(conflict.target.id, conflict.groupIds);
             }, 1200);
           })();
+        }}
+      />
+
+      {/* Aviso al cerrar Warplan con servidores corriendo */}
+      <StopAllModal
+        isOpen={exitConfirmOpen}
+        activeCount={activeCount}
+        exiting
+        onCancel={() => setExitConfirmOpen(false)}
+        onConfirm={() => {
+          setExitConfirmOpen(false);
+          void invoke("quit_app");
         }}
       />
 

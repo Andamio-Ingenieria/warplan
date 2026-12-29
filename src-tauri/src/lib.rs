@@ -461,6 +461,12 @@ fn stop_project(
     state.process_manager.stop_project(&app, &project_id)
 }
 
+/// Sale de Warplan tras la confirmación del frontend (`ExitRequested` detiene los servidores)
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn stop_all_projects(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let active_ids: Vec<String> = state
@@ -972,9 +978,14 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "quit" => {
                 let state = app.state::<AppState>();
-                state.process_manager.stop_all();
-                state.terminal_manager.close_all();
-                app.exit(0);
+                if state.process_manager.active_projects_info().is_empty() {
+                    app.exit(0);
+                } else if let Some(window) = app.get_webview_window("main") {
+                    // Con servidores activos, la confirmación la muestra el frontend
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.emit("exit-requested", ());
+                }
             }
             _ => {}
         });
@@ -1049,7 +1060,18 @@ pub fn run() {
             get_shell_history,
             record_terminal_command,
             complete_terminal_input,
+            quit_app,
         ])
+        .on_window_event(|window, event| {
+            // Con servidores activos, avisar antes de cerrar (salir los detiene a todos)
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.process_manager.active_projects_info().is_empty() {
+                    api.prevent_close();
+                    let _ = window.emit("exit-requested", ());
+                }
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = setup_tray(&handle);
