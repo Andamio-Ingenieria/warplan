@@ -8,6 +8,8 @@ export interface Position {
 export interface SavedTerminalTab {
   id: string;
   title: string;
+  /** Comando que se ejecuta en esta terminal al iniciar el proyecto */
+  command?: string;
 }
 
 export interface ProjectConfig {

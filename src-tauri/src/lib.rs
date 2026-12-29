@@ -192,7 +192,40 @@ fn start_project(
     };
     state
         .process_manager
-        .start_project(&app, &project, port_override)
+        .start_project(&app, &project, port_override)?;
+    run_extra_terminal_commands(&app, &state, &project_id, true);
+    Ok(())
+}
+
+/// Terminales extra con comando de inicio: al iniciar el proyecto se abren y se escribe
+/// el comando; al detenerlo se les manda Ctrl+C (la shell queda abierta con su log).
+// ponytail: si el server principal muere solo, las extras siguen corriendo hasta "Detener".
+fn run_extra_terminal_commands(app: &AppHandle, state: &AppState, project_id: &str, start: bool) {
+    let project = {
+        let store = state.store.lock().unwrap();
+        store.projects.iter().find(|p| p.id == project_id).cloned()
+    };
+    let Some(project) = project else { return };
+    for tab in &project.extra_terminals {
+        let Some(cmd) = tab.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        if start {
+            let spawned = state.terminal_manager.spawn_terminal(
+                app,
+                &project,
+                tab.id.clone(),
+                tab.title.clone(),
+                100,
+                24,
+            );
+            if spawned.is_ok() {
+                let _ = state.terminal_manager.write_input(&tab.id, &format!("{cmd}\r"));
+            }
+        } else {
+            let _ = state.terminal_manager.write_input(&tab.id, "\x03");
+        }
+    }
 }
 
 #[tauri::command]
@@ -213,50 +246,89 @@ fn build_project(
     state.process_manager.build_project(&app, &project)
 }
 
-/// Abre el proyecto en VS Code. Solo existe en el build de Windows (`#[cfg(windows)]`):
-/// rutas WSL van por `wsl.exe` (VS Code Remote - WSL), el resto por `code.cmd`.
+/// Abre uno o varios proyectos (un grupo de relaciones) en una sola ventana de VS Code.
+/// Solo existe en el build de Windows (`#[cfg(windows)]`): rutas WSL van como URI
+/// `vscode-remote://wsl+...` (Remote - WSL), el resto como ruta local.
 #[tauri::command]
-fn open_in_vscode(state: State<AppState>, project_id: String) -> Result<(), String> {
-    let path = {
+fn open_in_vscode(state: State<AppState>, project_ids: Vec<String>) -> Result<(), String> {
+    let paths: Vec<String> = {
         let store = state.store.lock().unwrap();
-        store
-            .projects
+        project_ids
             .iter()
-            .find(|p| p.id == project_id)
+            .filter_map(|id| store.projects.iter().find(|p| &p.id == id))
             .map(|p| p.path.clone())
-            .ok_or_else(|| "Proyecto no encontrado".to_string())?
+            .collect()
+    };
+    if paths.is_empty() {
+        return Err("Proyecto no encontrado".to_string());
+    }
+    // Varios repos: si hay un .code-workspace (con sus colores/settings) se abre ese
+    let workspace = if paths.len() > 1 {
+        let dirs: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        find_code_workspace(&dirs)
+    } else {
+        None
     };
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let mut cmd = match crate::wsl::parse_wsl_path(&path) {
-            // la ruta va como argumento de --cd, nunca dentro del string de bash
-            Some(wsl) => {
-                let mut c = std::process::Command::new("wsl.exe");
-                c.args(["-d", &wsl.distro, "--cd", &wsl.linux_path, "bash", "-lc", "code ."]);
-                c
-            }
-            // Rust escapa los argumentos de .cmd de forma segura (o falla, nunca inyecta)
+        // Rust escapa los argumentos de .cmd de forma segura (o falla, nunca inyecta)
+        let mut cmd = crate::wsl::hidden_command("code.cmd");
+        match workspace {
+            Some(ws) => push_vscode_target(&mut cmd, "--file-uri", &ws.to_string_lossy()),
             None => {
-                let mut c = std::process::Command::new("code.cmd");
-                c.arg(&path);
-                c
+                for path in &paths {
+                    push_vscode_target(&mut cmd, "--folder-uri", path);
+                }
             }
-        };
-        cmd.creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        }
+        cmd.spawn()
             .map(|_| ())
             .map_err(|e| format!("No se pudo abrir VS Code: {e}"))
     }
 
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = workspace;
         Err("Abrir en VS Code solo está disponible en Windows".to_string())
     }
+}
+
+/// Agrega una carpeta o workspace a la línea de comandos de VS Code.
+/// URI remota explícita para WSL (como el launcher "Proyectos"): `code .` desde WSL a veces
+/// abre la carpeta como UNC local (file://wsl.localhost/...) y no aplica sus settings.
+#[cfg(windows)]
+fn push_vscode_target(cmd: &mut std::process::Command, uri_flag: &str, path: &str) {
+    match crate::wsl::parse_wsl_path(path) {
+        // ponytail: solo escapa espacios; agregar percent-encoding completo si aparecen rutas con #, % o ?.
+        Some(wsl) => {
+            cmd.arg(uri_flag).arg(format!(
+                "vscode-remote://wsl+{}{}",
+                wsl.distro.to_lowercase(),
+                wsl.linux_path.replace(' ', "%20")
+            ));
+        }
+        None => {
+            cmd.arg(path);
+        }
+    }
+}
+
+/// Busca un `.code-workspace` en las carpetas del grupo y, si todas comparten padre, en él
+/// (caso misAbogados: el workspace con colores vive en la carpeta que agrupa back y front).
+// ponytail: gana el primero que aparece, sin validar que sus `folders` cubran todo el grupo.
+fn find_code_workspace(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let parent = dirs
+        .first()?
+        .parent()
+        .filter(|p| dirs.iter().all(|d| d.parent() == Some(*p)));
+    dirs.iter().map(PathBuf::as_path).chain(parent).find_map(|dir| {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "code-workspace"))
+    })
 }
 
 #[tauri::command]
@@ -286,6 +358,7 @@ fn stop_project(
     state: State<AppState>,
     project_id: String,
 ) -> Result<(), String> {
+    run_extra_terminal_commands(&app, &state, &project_id, false);
     state.process_manager.stop_project(&app, &project_id)
 }
 
@@ -299,6 +372,7 @@ fn stop_all_projects(app: AppHandle, state: State<AppState>) -> Result<(), Strin
         .collect();
 
     for project_id in active_ids {
+        run_extra_terminal_commands(&app, &state, &project_id, false);
         let _ = state.process_manager.stop_project(&app, &project_id);
     }
     Ok(())
@@ -430,7 +504,7 @@ fn kill_external_port_occupant(
 ) -> Result<(), String> {
     // Si pertenece a un contenedor Docker, detenemos solo ese contenedor (no el daemon de Docker)
     if let Some(container) = docker_container {
-        let output = std::process::Command::new("docker")
+        let output = crate::wsl::hidden_command("docker")
             .args(["stop", &container])
             .output()
             .map_err(|e| format!("Error deteniendo contenedor {container}: {e}"))?;
@@ -554,6 +628,7 @@ fn create_project_terminal(
         project.extra_terminals.push(SavedTerminalTab {
             id: terminal_id.clone(),
             title: resolved_title.clone(),
+            command: None,
         });
         let snapshot = project.clone();
         save_store(&state.store_path, &store)?;
@@ -653,6 +728,28 @@ fn rename_project_terminal(
     }
     save_store(&state.store_path, &store)?;
     state.terminal_manager.rename_session(&terminal_id, clean);
+    Ok(store.clone())
+}
+
+#[tauri::command]
+fn set_project_terminal_command(
+    state: State<AppState>,
+    project_id: String,
+    terminal_id: String,
+    command: String,
+) -> Result<WarplanStore, String> {
+    let clean = command.trim();
+    let mut store = state.store.lock().unwrap();
+    let project = store
+        .projects
+        .iter_mut()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| "Proyecto no encontrado".to_string())?;
+
+    if let Some(tab) = project.extra_terminals.iter_mut().find(|t| t.id == terminal_id) {
+        tab.command = (!clean.is_empty()).then(|| clean.to_string());
+    }
+    save_store(&state.store_path, &store)?;
     Ok(store.clone())
 }
 
@@ -837,6 +934,7 @@ pub fn run() {
             ensure_project_terminal,
             list_project_terminals,
             rename_project_terminal,
+            set_project_terminal_command,
             write_terminal_input,
             resize_terminal,
             close_project_terminal,
@@ -868,4 +966,33 @@ pub fn run() {
             state.terminal_manager.close_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_code_workspace_busca_en_repos_y_padre_comun() {
+        let root = std::env::temp_dir().join(format!("warplan-ws-{}", std::process::id()));
+        let (back, front) = (root.join("back"), root.join("front"));
+        std::fs::create_dir_all(&back).unwrap();
+        std::fs::create_dir_all(&front).unwrap();
+        let dirs = [back.clone(), front.clone()];
+
+        assert_eq!(find_code_workspace(&dirs), None);
+
+        std::fs::write(root.join("grupo.code-workspace"), "{}").unwrap();
+        assert_eq!(find_code_workspace(&dirs), Some(root.join("grupo.code-workspace")));
+
+        // el de un repo gana al del padre
+        std::fs::write(front.join("front.code-workspace"), "{}").unwrap();
+        assert_eq!(find_code_workspace(&dirs), Some(front.join("front.code-workspace")));
+
+        // sin padre común no se mira el padre
+        std::fs::remove_file(front.join("front.code-workspace")).unwrap();
+        assert_eq!(find_code_workspace(&[back, std::env::temp_dir()]), None);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

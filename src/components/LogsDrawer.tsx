@@ -18,6 +18,7 @@ interface LogsDrawerProps {
   onCreateTerminal: (projectId: string) => void;
   onCloseTerminal: (projectId: string, terminalId: string) => void;
   onRenameTerminal: (projectId: string, terminalId: string, title: string) => void;
+  onSetTerminalCommand: (projectId: string, terminalId: string, command: string) => void;
   onEnsureTerminal: (projectId: string, terminalId: string, cols: number, rows: number) => void;
   onClearTerminal: (terminalId: string) => void;
   onClear: (projectId: string) => void;
@@ -56,6 +57,7 @@ export function LogsDrawer({
   onCreateTerminal,
   onCloseTerminal,
   onRenameTerminal,
+  onSetTerminalCommand,
   onEnsureTerminal,
   onClearTerminal,
   onClear,
@@ -290,14 +292,33 @@ export function LogsDrawer({
             </>
           ) : (
             activeShellTab && (
-              <button
-                type="button"
-                onClick={() => onClearTerminal(activeShellTab.id)}
-                className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-              >
-                <Eraser className="h-3.5 w-3.5" />
-                Limpiar
-              </button>
+              <>
+                {/* No controlado: se guarda al salir del campo o con Enter */}
+                <input
+                  key={activeShellTab.id}
+                  type="text"
+                  defaultValue={activeShellTab.command ?? ""}
+                  placeholder="comando al iniciar (opcional)"
+                  title="Se ejecuta en esta terminal al iniciar el proyecto y recibe Ctrl+C al detenerlo"
+                  onBlur={(e) => {
+                    if (e.target.value.trim() !== (activeShellTab.command ?? "")) {
+                      onSetTerminalCommand(project.id, activeShellTab.id, e.target.value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  className="w-64 rounded-md border border-zinc-300 bg-white px-2 py-1 font-mono text-xs text-zinc-800 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
+                />
+                <button
+                  type="button"
+                  onClick={() => onClearTerminal(activeShellTab.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-xs text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  Limpiar
+                </button>
+              </>
             )
           )}
           <button

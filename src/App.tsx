@@ -336,13 +336,19 @@ export function App() {
     }
   }, []);
 
-  const handleOpenInVscode = useCallback(async (projectId: string) => {
-    try {
-      await invoke("open_in_vscode", { projectId });
-    } catch (err) {
-      setBannerError(String(err));
-    }
-  }, []);
+  // Abre el grupo conectado por relaciones en una sola ventana de VS Code
+  const handleOpenInVscode = useCallback(
+    async (projectId: string) => {
+      try {
+        await invoke("open_in_vscode", {
+          projectIds: getConnectedProjectGroup(projectId, store.edges),
+        });
+      } catch (err) {
+        setBannerError(String(err));
+      }
+    },
+    [store.edges],
+  );
 
   const handleCreateTerminal = useCallback(async (projectId: string) => {
     try {
@@ -405,6 +411,22 @@ export function App() {
       }
     },
     [aliveTerminals],
+  );
+
+  const handleSetTerminalCommand = useCallback(
+    async (projectId: string, terminalId: string, command: string) => {
+      try {
+        const nextStore = await invoke<WarplanStore>("set_project_terminal_command", {
+          projectId,
+          terminalId,
+          command,
+        });
+        setStore(nextStore);
+      } catch (err) {
+        setBannerError(String(err));
+      }
+    },
+    [],
   );
 
   const handleEnsureTerminal = useCallback(
@@ -567,6 +589,8 @@ export function App() {
           const prevSeq = lastTerminalSeqRef.current[terminalId] ?? 0;
           if (seq <= prevSeq) return;
           lastTerminalSeqRef.current[terminalId] = seq;
+          // Las terminales con comando de inicio las abre el backend: si emite salida, está viva
+          setAliveTerminals((prev) => (prev[terminalId] ? prev : { ...prev, [terminalId]: true }));
 
           setTerminalBuffers((prev) => {
             const existing = prev[terminalId] ?? "";
@@ -1212,6 +1236,7 @@ export function App() {
         onCreateTerminal={(pid) => void handleCreateTerminal(pid)}
         onCloseTerminal={(pid, tid) => void handleCloseTerminal(pid, tid)}
         onRenameTerminal={(pid, tid, title) => void handleRenameTerminal(pid, tid, title)}
+        onSetTerminalCommand={(pid, tid, cmd) => void handleSetTerminalCommand(pid, tid, cmd)}
         onEnsureTerminal={(pid, tid, cols, rows) => void handleEnsureTerminal(pid, tid, cols, rows)}
         onClearTerminal={(tid) =>
           setTerminalBuffers((prev) => ({

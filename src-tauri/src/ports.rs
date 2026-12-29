@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::Command;
 
 use netstat2::{
     get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState,
@@ -11,7 +10,7 @@ use sysinfo::{Pid, System};
 
 use crate::models::{ExternalPortOccupant, PortInfo, PortSource, ProjectConfig};
 use crate::process::collect_descendants;
-use crate::wsl::parse_wsl_path;
+use crate::wsl::{hidden_command, parse_wsl_path};
 
 #[derive(Debug, Deserialize)]
 struct DockerPsEntry {
@@ -141,7 +140,7 @@ pub fn find_external_port_occupant(
 /// Consulta si algún contenedor Docker en ejecución publica el puerto indicado y su política de reinicio
 fn find_docker_container_on_port(port: u16) -> Option<(String, Option<String>)> {
     let filter = format!("publish={port}");
-    let output = Command::new("docker")
+    let output = hidden_command("docker")
         .args(["ps", "--filter", &filter, "--format", "{{.Names}}"])
         .output()
         .ok()?;
@@ -154,7 +153,7 @@ fn find_docker_container_on_port(port: u16) -> Option<(String, Option<String>)> 
         .find(|line| !line.is_empty())?
         .to_string();
 
-    let restart_policy = Command::new("docker")
+    let restart_policy = hidden_command("docker")
         .args([
             "inspect",
             "--format",
@@ -236,7 +235,7 @@ pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
     }
 
     let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
-        Command::new("wsl.exe")
+        hidden_command("wsl.exe")
             .args([
                 "-d",
                 &wsl.distro,
@@ -251,7 +250,7 @@ pub fn list_compose_published_ports(project_path: &str) -> Vec<u16> {
             ])
             .output()
     } else {
-        Command::new("docker")
+        hidden_command("docker")
             .args(["compose", "config", "--format", "json"])
             .current_dir(dir)
             .output()
@@ -451,7 +450,7 @@ fn is_port_free(port: u16) -> bool {
 /// Ejecuta `docker compose ps --format json` en la carpeta del proyecto (o dentro de WSL)
 fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
     let output_res = if let Some(wsl) = parse_wsl_path(project_path) {
-        Command::new("wsl.exe")
+        hidden_command("wsl.exe")
             .args([
                 "-d",
                 &wsl.distro,
@@ -466,7 +465,7 @@ fn scan_docker_compose_ports(project_path: &str, dir: &Path) -> Vec<PortInfo> {
             ])
             .output()
     } else {
-        Command::new("docker")
+        hidden_command("docker")
             .args(["compose", "ps", "--format", "json"])
             .current_dir(dir)
             .output()
