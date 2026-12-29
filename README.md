@@ -29,12 +29,14 @@
   - **Editor de comandos multilínea (estilo Warp):** Permite editar libremente con mouse/teclado y pegar bloques multilínea antes de enviar (`Enter` envía, `Shift+Enter` inserta salto de línea), además de `Ctrl+C` (`^C`) para interrumpir procesos.
   - **Historial y autocompletado:** Combina el historial de la shell del sistema (`.zsh_history`, `.bash_history`, PowerShell) con historial propio por proyecto (`↑/↓` y búsqueda incremental `Ctrl+R`), ghost text inline y autocompletado con `Tab` para rutas en el `cwd` activo, scripts de `package.json`/`Makefile` y binarios en `$PATH`.
   - **Modo Directo (Raw PTY):** Alterna automáticamente al detectar aplicaciones de pantalla completa (`vim`, `htop`, `less`) o de forma manual desde el editor.
+  - **Comando de inicio por terminal:** Cada pestaña puede guardar un comando (ej. `bundle exec sidekiq`, `yarn build --watch`) que se ejecuta al iniciar el proyecto y recibe `Ctrl+C` al detenerlo, para levantar el stack completo con un clic y con un log por proceso.
 - **Radar de puertos y protección contra conflictos:**
   - Detecta puertos ocupados en tiempo real tanto por procesos locales (`sysinfo` + `netstat2`) como por Docker (`docker compose ps --format json`).
   - Al iniciar un proyecto, verifica si su puerto web está ocupado por **otro proyecto de Warplan** o por un **proceso/contenedor externo**, ofreciendo detenerlo o **levantar en el siguiente puerto libre** (ej. `:3000` → `:3001`) antes de arrancar.
   - Muestra la transición real de arranque (`Starting` → `Running`) con animación progresiva rojo → ámbar → verde hasta que el servidor responde.
 - **Compatibilidad Windows + WSL:**
   - Reconoce carpetas dentro de WSL (`\\wsl.localhost\<distro>\...` y `\\wsl$\<distro>\...`) y ejecuta comandos y Docker Compose directamente vía `wsl.exe` usando el entorno Linux real (`npm`, `nvm`, `make`, `docker`).
+  - **Abrir en VS Code (solo Windows):** Abre el proyecto vía Remote - WSL respetando sus settings (ej. colores de `.vscode/settings.json`). Los proyectos conectados se abren juntos en una sola ventana, usando el `.code-workspace` del grupo si existe.
 - **URLs locales automáticas (`*.localhost`):**
   - Reverse proxy HTTP/WebSocket embebido en Rust (`127.0.0.1:8080`) con soporte IPv4 e IPv6 (`[::1]`) y WebSockets (HMR).
 
