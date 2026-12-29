@@ -35,7 +35,7 @@ export interface ProjectNodeData extends Record<string, unknown> {
   onOpenInVscode: (id: string) => void;
 }
 
-// ponytail: el backend solo implementa open_in_vscode en Windows; WebView2 reporta "Windows" en el UA
+// El backend solo implementa open_in_vscode en Windows; WebView2 reporta "Windows" en el UA
 const IS_WINDOWS = navigator.userAgent.includes("Windows");
 
 export type WarplanNode = Node<ProjectNodeData, "projectNode">;

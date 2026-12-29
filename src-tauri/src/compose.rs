@@ -99,7 +99,7 @@ pub fn prepare(
 
     let mut env = vec![("COMPOSE_FILE".to_string(), files.join(separator))];
     // Apps que corren fuera de Docker (ej. Rails en el host) se conectan al puerto nuevo.
-    // ponytail: solo Postgres (PGPORT) y Redis (REDIS_URL, db 0); otros servicios no se reexportan.
+    // Solo Postgres (PGPORT) y Redis (REDIS_URL, db 0); otros servicios no se reexportan.
     for (_, target, new_port) in &remaps {
         match target {
             5432 => env.push(("PGPORT".to_string(), new_port.to_string())),
@@ -247,7 +247,7 @@ fn parse_ss_ports(raw: &str) -> HashSet<u16> {
 }
 
 /// `C:\Users\x\AppData\...` -> `/mnt/c/Users/x/AppData/...`
-// ponytail: asume el automount por defecto de WSL en /mnt.
+// Asume el automount por defecto de WSL en /mnt.
 fn windows_to_wsl_path(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     match raw.split_once(":/") {
@@ -304,8 +304,8 @@ mod tests {
         let ss = "LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*\nLISTEN 0 244 127.0.0.1:5433 0.0.0.0:*\nLISTEN 0 4096 [::]:6379 [::]:*\n";
         assert_eq!(parse_ss_ports(ss), [5432, 5433, 6379].into());
         assert_eq!(
-            windows_to_wsl_path(Path::new(r"C:\Users\jp\AppData\Roaming\warplan\x.yml")),
-            "/mnt/c/Users/jp/AppData/Roaming/warplan/x.yml"
+            windows_to_wsl_path(Path::new(r"C:\Users\dev\AppData\Roaming\warplan\x.yml")),
+            "/mnt/c/Users/dev/AppData/Roaming/warplan/x.yml"
         );
     }
 }

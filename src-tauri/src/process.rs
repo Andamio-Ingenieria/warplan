@@ -623,7 +623,7 @@ pub fn apply_port_override(command: &str, port: u16) -> String {
 
 /// Reemplaza un puerto explícito del comando (`-p N`, `--port N`, `--port=N`, o el
 /// `[host:]N` de `runserver`); si no lo hubiera, el puerto alternativo no se aplicaría.
-// ponytail: toca cualquier `-p <número>` de la cadena (ej. `ssh -p 22`), no solo el del server.
+// Reemplaza cualquier `-p <número>` de la cadena (ej. `ssh -p 22`), no solo el del server.
 fn replace_explicit_port(command: &str, port: u16) -> Option<String> {
     let is_port = |t: &str| t.parse::<u16>().is_ok();
     let mut tokens: Vec<String> = command.split(' ').map(str::to_string).collect();
@@ -679,7 +679,6 @@ fn build_shell_command(
             &full_cmd,
         ]);
         // Evitar pasar una ruta UNC como cwd de Windows (cmd.exe la rechaza)
-        let _ = shell_single_quote(&wsl.linux_path);
         return cmd;
     }
 
