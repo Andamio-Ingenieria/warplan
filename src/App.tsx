@@ -32,6 +32,7 @@ import {
 import { ActivePortsPanel } from "./components/ActivePortsPanel";
 import { BuildConfirmModal } from "./components/BuildConfirmModal";
 import { DeletableEdge, type WarplanEdge } from "./components/DeletableEdge";
+import { UpdateButton } from "./components/UpdateButton";
 import { LogsDrawer } from "./components/LogsDrawer";
 import { PortConflictModal } from "./components/PortConflictModal";
 import { ProjectModal } from "./components/ProjectModal";
@@ -1026,6 +1027,8 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-3">
+          <UpdateButton />
+
           <button
             type="button"
             onClick={() => void handleToggleTheme()}
