@@ -59,16 +59,79 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Warplan ${{ github.ref_name }}"
           releaseBody: |
             Instalables compilados para macOS (Universal), Linux (`.deb` / `.AppImage` / `.rpm`) y Windows (`.msi` / `.exe`).
 
-            **Nota para macOS:** Si al abrir `Warplan.app` macOS indica que *"está dañada"* (Gatekeeper sin notarización Apple Developer), tras arrastrarla a `/Applications` ejecuta una sola vez en Terminal:
+            **Instalar en macOS con Homebrew (recomendado, sin aviso de Gatekeeper):**
+            ```sh
+            brew install --cask andamio-ingenieria/tap/warplan
+            ```
+
+            **Nota para macOS (instalación manual desde `.dmg`):** Si al abrir `Warplan.app` macOS indica que *"está dañada"* (Gatekeeper sin notarización Apple Developer), tras arrastrarla a `/Applications` ejecuta una sola vez en Terminal:
             ```sh
             xattr -cr /Applications/Warplan.app
             ```
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  update-homebrew:
+    needs: publish-tauri
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Calcular SHA256 del DMG universal y actualizar Cask
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN no está configurado; omitiendo actualización de homebrew-tap."
+            exit 0
+          fi
+
+          VERSION="${TAG#v}"
+          DMG_NAME="Warplan_${VERSION}_universal.dmg"
+          URL="https://github.com/Andamio-Ingenieria/warplan/releases/download/${TAG}/${DMG_NAME}"
+          curl -fsSL -o "/tmp/${DMG_NAME}" "${URL}"
+          SHA256="$(sha256sum "/tmp/${DMG_NAME}" | awk '{print $1}')"
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/Andamio-Ingenieria/homebrew-tap.git" /tmp/homebrew-tap
+          cat > /tmp/homebrew-tap/Casks/warplan.rb <<EOF
+          cask "warplan" do
+            version "${VERSION}"
+            sha256 "${SHA256}"
+
+            url "https://github.com/Andamio-Ingenieria/warplan/releases/download/v#{version}/Warplan_#{version}_universal.dmg"
+            name "Warplan"
+            desc "Mapa de guerra táctico para gestionar servidores locales, puertos y URLs *.localhost"
+            homepage "https://github.com/Andamio-Ingenieria/warplan"
+
+            auto_updates true
+
+            app "Warplan.app"
+
+            postflight do
+              system_command "/usr/bin/xattr",
+                             args: ["-cr", "#{appdir}/Warplan.app"],
+                             sudo: false
+            end
+
+            zap trash: [
+              "~/Library/Application Support/com.warplan.app",
+              "~/Library/Application Support/com.warplan.Warplan",
+              "~/Library/Caches/com.warplan.app",
+              "~/Library/Preferences/com.warplan.app.plist",
+            ]
+          end
+          EOF
+
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/warplan.rb
+          git commit -m "chore(cask): actualizar warplan a ${VERSION}"
+          git push origin main

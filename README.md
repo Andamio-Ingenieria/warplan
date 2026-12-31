@@ -147,7 +147,11 @@ make build
 ```
 
 Los instalables se generan en `src-tauri/target/release/bundle/`:
-- **macOS:** `bundle/dmg/Warplan_0.1.0_aarch64.dmg` (o `x64`) y `bundle/macos/Warplan.app`.
+- **macOS (recomendado con Homebrew — sin aviso de Gatekeeper):**
+  ```sh
+  brew install --cask andamio-ingenieria/tap/warplan
+  ```
+- **macOS (manual desde `.dmg`):** `bundle/dmg/Warplan_0.1.0_aarch64.dmg` (o `x64`) y `bundle/macos/Warplan.app`.
   - Ábrelo y arrastra **Warplan.app** a tu carpeta **Aplicaciones** (`/Applications`).
   - **Nota sobre macOS Gatekeeper:** Si descargas el `.dmg` desde GitHub Releases y macOS indica que la app *"está dañada"* (por no estar notarizada con cuenta Apple Developer), ejecuta una vez en Terminal tras copiarla a `/Applications`:
     ```sh
@@ -189,8 +193,9 @@ services:
    - Compila y adjunta al Release los instalables para **macOS (Universal)**, **Linux (`.deb` / `.AppImage`)** y **Windows (`.msi` / `.exe`)**.
 2. **Actualización manual:**
    - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
-3. **Actualizaciones automáticas in-app (opcional):**
-   - Tauri soporta `tauri-plugin-updater` junto con GitHub Releases y firma criptográfica (`TAURI_SIGNING_PRIVATE_KEY`) para descargar e instalar nuevas versiones automáticamente al abrir Warplan.
+3. **Actualizaciones automáticas in-app (`tauri-plugin-updater`):**
+   - Warplan verifica actualizaciones en segundo plano al abrirse usando `latest.json` desde GitHub Releases y firma criptográfica Minisign (`TAURI_SIGNING_PRIVATE_KEY` en GitHub Secrets).
+   - Funciona en macOS, Windows (NSIS) y Linux (`.AppImage`). Los usuarios de macOS con Homebrew también pueden actualizar vía `brew upgrade --cask warplan`.
 
 ---
 
