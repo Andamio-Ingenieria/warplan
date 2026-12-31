@@ -187,15 +187,20 @@ services:
 1. **Publicar un release multiplataforma (GitHub Actions):**
    - El workflow [release.yml](.github/workflows/release.yml) se dispara automáticamente al subir un tag `vX.Y.Z`:
      ```sh
-     git tag v0.1.0
-     git push origin v0.1.0
+     git tag v0.9.1
+     git push origin v0.9.1
      ```
-   - Compila y adjunta al Release los instalables para **macOS (Universal)**, **Linux (`.deb` / `.AppImage`)** y **Windows (`.msi` / `.exe`)**.
-2. **Actualización manual:**
-   - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada (por ejemplo, `Warplan.app` en `/Applications`).
-3. **Actualizaciones automáticas in-app (`tauri-plugin-updater`):**
-   - Warplan verifica actualizaciones en segundo plano al abrirse usando `latest.json` desde GitHub Releases y firma criptográfica Minisign (`TAURI_SIGNING_PRIVATE_KEY` en GitHub Secrets).
-   - Funciona en macOS, Windows (NSIS) y Linux (`.AppImage`). Los usuarios de macOS con Homebrew también pueden actualizar vía `brew upgrade --cask warplan`.
+   - Compila y adjunta al Release los instalables para **macOS (Universal)**, **Linux (`.deb` / `.AppImage` / `.rpm`)** y **Windows (`.msi` / `.exe`)**, además de los archivos de firma `.sig` y **`latest.json`**.
+   - Si el secret `HOMEBREW_TAP_TOKEN` está configurado, el job `update-homebrew` actualiza automáticamente el cask en [`Andamio-Ingenieria/homebrew-tap`](https://github.com/Andamio-Ingenieria/homebrew-tap).
+2. **Actualizaciones automáticas in-app (`tauri-plugin-updater`):**
+   - Al abrir Warplan, la app consulta en segundo plano `latest.json` en GitHub Releases y valida la firma criptográfica **Minisign** (`TAURI_SIGNING_PRIVATE_KEY` en GitHub Secrets).
+   - Cuando hay una versión nueva, aparece un botón **`vX.Y.Z disponible`** en la barra superior que descarga (con progreso), instala y reinicia la aplicación sin perder tu configuración (`warplan.json`).
+   - **Soporte por plataforma:**
+     - **macOS:** compatible con auto-update in-app y vía Homebrew (`brew upgrade --cask warplan`).
+     - **Windows:** compatible con auto-update in-app usando el instalador NSIS (`*-setup.exe`).
+     - **Linux:** compatible con auto-update in-app usando `.AppImage` (quienes usen `.deb`/`.rpm` actualizan manualmente descargando el nuevo paquete).
+3. **Actualización manual:**
+   - Descarga el nuevo instalable desde la pestaña **Releases** en GitHub (o ejecuta `make build` en local) y reemplaza la app instalada.
 
 ---
 

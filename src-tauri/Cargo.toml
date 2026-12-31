@@ -1,6 +1,6 @@
 [package]
 name = "warplan"
-version = "0.9.0"
+version = "0.9.1"
 description = "Mapa de guerra táctico para gestionar proyectos locales, servidores y puertos"
 authors = ["Andamio Tecnología SpA"]
 license = "MIT"
