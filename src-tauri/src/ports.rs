@@ -832,8 +832,8 @@ mod tests {
     fn infiere_effective_web_port_priorizando_servicio_web_sobre_db() {
         let proj = ProjectConfig {
             id: "p1".into(),
-            name: "MCM".into(),
-            slug: "mcm".into(),
+            name: "Mi App".into(),
+            slug: "mi-app".into(),
             path: "/tmp".into(),
             command: "make server".into(),
             build_command: None,

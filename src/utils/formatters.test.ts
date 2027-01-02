@@ -49,8 +49,8 @@ describe("formatters", () => {
   });
 
   it("extrae iniciales de nombres compuestos y CamelCase", () => {
-    expect(getProjectInitials("MCM Industrial")).toBe("MI");
-    expect(getProjectInitials("OutdoorIndex")).toBe("OI");
+    expect(getProjectInitials("Mi Proyecto")).toBe("MP");
+    expect(getProjectInitials("WebPortal")).toBe("WP");
     expect(getProjectInitials("warplan")).toBe("WA");
   });
 
@@ -61,9 +61,9 @@ describe("formatters", () => {
   it("detecta conflicto de puerto con otro proyecto activo antes de iniciar", () => {
     const p1 = {
       id: "1",
-      name: "OutdoorIndex",
-      slug: "oi",
-      path: "/tmp/oi",
+      name: "Web Portal",
+      slug: "web-portal",
+      path: "/tmp/web-portal",
       command: "make server",
       webPort: 3000,
       stack: ["Rails"],
@@ -72,8 +72,8 @@ describe("formatters", () => {
     const p2 = {
       ...p1,
       id: "2",
-      name: "MCM Industrial",
-      slug: "mcm",
+      name: "API Core",
+      slug: "api-core",
     };
 
     const conflict = findStartPortConflict(p2, [p1, p2], {

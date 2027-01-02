@@ -189,7 +189,7 @@ export function ProjectModal({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. MCM Industrial"
+              placeholder="Ej. Mi Proyecto"
               className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
@@ -204,7 +204,7 @@ export function ProjectModal({
               onChange={(e) =>
                 setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))
               }
-              placeholder="mcm-industrial"
+              placeholder="mi-proyecto"
               className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2 font-mono text-sm text-emerald-700 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-emerald-300"
             />
           </div>
