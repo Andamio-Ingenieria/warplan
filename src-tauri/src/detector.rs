@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn slugify_normaliza_espacios_y_mayusculas() {
-        assert_eq!(slugify("MCM Industrial_v2"), "mcm-industrial-v2");
+        assert_eq!(slugify("Mi Proyecto_v2"), "mi-proyecto-v2");
         assert_eq!(slugify("___"), "proyecto");
     }
 

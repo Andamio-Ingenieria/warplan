@@ -12,7 +12,7 @@ const MINIMAP_PALETTE = [
 ];
 
 /**
- * Genera hasta 2 iniciales a partir del nombre del proyecto (ej. "MCM Industrial" -> "MI")
+ * Genera hasta 2 iniciales a partir del nombre del proyecto (ej. "Mi Proyecto" -> "MP")
  */
 export function getProjectInitials(name: string): string {
   const words = name
@@ -21,7 +21,7 @@ export function getProjectInitials(name: string): string {
     .filter(Boolean);
   if (words.length === 0) return "PR";
   if (words.length === 1) {
-    // Si es CamelCase como "OutdoorIndex", priorizar mayúsculas internas si existen
+    // Si es CamelCase como "WebPortal", priorizar mayúsculas internas si existen
     const capitals = words[0].match(/[A-Z]/g);
     if (capitals && capitals.length >= 2) {
       return `${capitals[0]}${capitals[1]}`;
